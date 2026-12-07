@@ -215,7 +215,7 @@ SECURITY.md                  how to report a problem, what the app trusts and de
 homeassistant/, repository.yaml  the Home Assistant app (config.yaml, Dockerfile, run.sh, DOCS.md) and the repository manifest
 docs/PACKAGING.md            how the macOS app and the Home Assistant app are built, published and installed
 docs/RELEASING.md            the release walkthrough: bump, tag, the workflow, publishing the draft, attaching the macOS package by hand
-vendor/                      uPlot 1.6.32, socket.io-client 4.8.4, qrcode-generator 2.0.4, jsPDF 4.2.1, fflate 0.8.3 (all MIT; versions and checksums in vendor/manifest.json)
+vendor/                      uPlot 1.6.32, socket.io-client 4.8.4, qrcode-generator 2.0.4, jsPDF 4.2.1, fflate 0.8.4 (all MIT; versions and checksums in vendor/manifest.json)
 docs/NOTES.md                protocol findings, with sources
 ```
 

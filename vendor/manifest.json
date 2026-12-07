@@ -64,7 +64,7 @@
     },
     "fflate": {
       "label": "fflate",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "license": "MIT",
       "use": "zip exports and .docx reviews (js/export.js, js/review-export.js)",
       "licenseFile": "LICENSE-fflate",
@@ -72,9 +72,10 @@
         {
           "from": "esm/browser.js",
           "to": "fflate.esm.js",
-          "sha256": "b7ca4450b19559a1d50eb381adcee94b82449674be4cd17789d9beba7e6122a1"
+          "sha256": "5b481cfde32ce03ade6f88e8be3561ffacb56962ae4451da4506b0ed3a6c378c"
         }
-      ]
+      ],
+      "integrity": "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="
     }
   }
 }

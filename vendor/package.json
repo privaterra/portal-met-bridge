@@ -8,6 +8,6 @@
     "socket.io-client": "4.8.4",
     "qrcode-generator": "2.0.4",
     "jspdf": "4.2.1",
-    "fflate": "0.8.3"
+    "fflate": "0.8.4"
   }
 }

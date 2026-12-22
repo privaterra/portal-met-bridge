@@ -57,7 +57,7 @@ const MOCK_PORT = 8098;
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'pmb-e2e-data-')); // the server's data folder (Settings → Files and folders → server)
 const server = spawn('node', [join(root, 'serve.mjs')], { env: { ...process.env, PORT: String(APP_PORT), DATA_DIR }, stdio: 'ignore' });
 const onDisk = (dir = DATA_DIR, pre = '') => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? onDisk(join(dir, e.name), `${pre}${e.name}/`) : [`${pre}${e.name}`])) : []);
-const mock = spawn('node', [join(here, 'mock-meticulous.mjs')], { env: { ...process.env, PORT: String(MOCK_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+const mock = spawn('node', [join(here, 'mock-meticulous.mjs')], { env: { ...process.env, PORT: String(MOCK_PORT), MOCK_HOLD_SHOT: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }); // its shot starts when the page is ready for it
 mock.stderr.on('data', (d) => process.stderr.write('[mock] ' + d));
 process.env.PMB_E2E_DATA = DATA_DIR;
 await new Promise((r) => setTimeout(r, 1200));
@@ -210,7 +210,8 @@ try {
   const ec = await page.textContent('#ro-ec');
   check('live EC readout updating', /^\d+\.\d{3}$/.test(ec.trim()), ec.trim());
 
-  // Let the mock machine's shot happen (it starts ~3 s after the mock boots and lasts 30 s)
+  // Let the mock machine's shot happen: it lasts 30 s and starts when asked, once the page hears the machine — however
+  // long the browser took to get here, the whole shot is recorded
   await page.evaluate(() => {
     const el = document.querySelector('#rec-indicator');
     const obs = new MutationObserver(() => {
@@ -219,6 +220,8 @@ try {
     obs.observe(el, { attributes: true });
     if (el.dataset.state === 'recording') window.__fakePortalShotStart = performance.now();
   });
+  await page.waitForFunction(() => window.__pb.meticulous?.connected && window.__pb.meticulous.lastStatus, null, { timeout: 15000 });
+  await fetch(`http://127.0.0.1:${MOCK_PORT}/mock/dial`, { method: 'POST', body: JSON.stringify({ startShot: true }) });
   await page.waitForFunction(() => document.querySelector('#rec-indicator')?.dataset.state === 'recording', null, { timeout: 30000 });
   check('recording started on the machine’s extracting flag', true);
   await page.waitForTimeout(2500);
@@ -266,7 +269,7 @@ try {
     const r = tp.record;
     return { mode: tp.mode, view: machinePanel.view.mode, mine: r?.shotId === state.selected.id && r?.id === `tp-${state.selected.id}`, brewSec: r?.brewSec, dur: state.selected.durationSec, first: r?.cols.t[0], last: r?.cols.t[r.cols.t.length - 1], n: r?.n, brewing: r?.cols.brewing.filter(Boolean).length, target: r?.targetC, profile: r?.profile, coffee: r?.coffee, s: r?.summary, drawn: machinePanel.tempChart.data[0].length, marks: machinePanel.marks, kept: tp.list.length, note: document.querySelector('#temps-note').textContent, info: document.querySelector('#heat-brew-info').textContent, save: document.querySelector('#tp-save').textContent, saveOff: document.querySelector('#tp-save').disabled, brewBtn: document.querySelector('#tp-brew').getAttribute('aria-pressed'), windowHidden: document.querySelector('#tp-window-field').hidden };
   });
-  check('after the brew its temperatures and power stay under the shot: time from the brew start, the brew marked, not kept until asked', tpShot.mode === 'brew' && tpShot.view === 'record' && tpShot.mine && Math.abs(tpShot.brewSec - tpShot.dur) < 0.01 && tpShot.first >= 0 && tpShot.first < tpShot.brewSec - 8 && tpShot.last > tpShot.brewSec + 3 && tpShot.brewing > 30 && tpShot.drawn === tpShot.n && tpShot.marks.from === 0 && tpShot.marks.to === tpShot.brewSec && tpShot.kept === 0 && /E2E coffee · Blooming Espresso[^—]* — not kept yet$/.test(tpShot.note) && tpShot.save === 'Save to History' && !tpShot.saveOff && tpShot.brewBtn === 'true' && tpShot.windowHidden, JSON.stringify({ ...tpShot, s: undefined }));
+  check('after the brew its temperatures and power stay under the shot: time from the brew start, the brew marked, not kept until asked', tpShot.mode === 'brew' && tpShot.view === 'record' && tpShot.mine && Math.abs(tpShot.brewSec - tpShot.dur) < 0.01 && tpShot.first < 1 && tpShot.first > -600 && tpShot.last > tpShot.brewSec + 3 && tpShot.brewing > 30 && tpShot.drawn === tpShot.n && tpShot.marks.from === 0 && tpShot.marks.to === tpShot.brewSec && tpShot.kept === 0 && /E2E coffee · Blooming Espresso[^—]* — not kept yet$/.test(tpShot.note) && tpShot.save === 'Save to History' && !tpShot.saveOff && tpShot.brewBtn === 'true' && tpShot.windowHidden, JSON.stringify({ ...tpShot, s: undefined }));
   check('the record carries the profile, its target and the numbers of the brew', /^Blooming Espresso/.test(tpShot.profile) && tpShot.coffee === 'E2E coffee' && (tpShot.target === 92 || tpShot.target === 93) && tpShot.s.targetC === tpShot.target && tpShot.s.brewMeanC > 80 && tpShot.s.brewMinC <= tpShot.s.brewMaxC && tpShot.s.heaterBrewPct > 5 && tpShot.s.motorPowerMeanPct > 10 && tpShot.s.pistonTravel > 10 && /in the brew \d+\.\d °C on average, \d+\.\d–\d+\.\d °C · heater \d+ %/.test(tpShot.info), JSON.stringify({ s: tpShot.s, info: tpShot.info, target: tpShot.target }));
   await page.evaluate(() => document.querySelector('#tp-save').click()); // the rating dialog is open over the page at this point
   await page.waitForFunction(() => window.__pb.tp.list.length === 1, null, { timeout: 5000 });
@@ -837,9 +840,12 @@ try {
   await page.click('.view-tab[data-view="shots"]');
 
   // Exports: JPEG, PDF, summary CSV, zip
+  // the second graph follows the first by 300 ms: listen for it before the click, or it can arrive while the first is still being read
+  const jpg2Soon = page.waitForEvent('download', { predicate: (d) => /ec-vs-mass\.jpg$/.test(d.suggestedFilename()), timeout: 30000 });
+  jpg2Soon.catch(() => {}); // (reported where it is awaited)
   const jpg = await dl('#dl-jpeg');
   check('JPEG export downloads', jpg.bytes > 10000 && /time\.jpg$/.test(jpg.name), `${jpg.name} ${jpg.bytes} B`);
-  const jpg2 = await page.waitForEvent('download', { timeout: 10000 }); // the second graph
+  const jpg2 = await jpg2Soon;
   check('second JPEG (EC vs mass) downloads', /ec-vs-mass\.jpg$/.test(jpg2.suggestedFilename()), jpg2.suggestedFilename());
   const pdf = await dl('#dl-pdf');
   check('PDF report downloads', pdf.bytes > 20000 && /report\.pdf$/.test(pdf.name), `${pdf.name} ${pdf.bytes} B`);

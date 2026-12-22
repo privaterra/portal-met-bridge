@@ -5,6 +5,8 @@
 // chat endpoint (/v1/models, /v1/chat/completions with SSE) so the AI review
 // can be exercised offline. Needs `npm i socket.io`.
 //   PORT=8080 node tests/mock-meticulous.mjs
+// MOCK_HOLD_SHOT=1 keeps the synthetic shot back until POST /mock/dial { startShot: true }: a test starts it once the
+// page is connected, so how long the browser took to get there does not decide how much of the shot is recorded.
 import http from 'node:http';
 import { createRequire } from 'node:module';
 // socket.io may be installed locally (npm i -D socket.io) or on NODE_PATH.
@@ -21,7 +23,7 @@ import { makeDemoShot } from '../js/demo.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const shot = makeDemoShot({ seed: 42 });
-const startEpoch = Date.now() / 1000 + 3; // shot starts 3 s after boot
+let startEpoch = Date.now() / 1000 + 3; // shot starts 3 s after boot (or when asked: MOCK_HOLD_SHOT)
 let saved = null;
 // dial state driven by /api/v1/action/*: idle → heating → click to start → (brewing →) idle.
 // POST /mock/dial { heatMs, tempFrom, brewMs } shapes the next cycle: how long the water
@@ -255,6 +257,7 @@ const server = http.createServer((req, res) => {
         if (o.mcpReset) dial.mcpCalls = [];
         if (Array.isArray(o.extraHistory)) dial.extraHistory = o.extraHistory.filter((t) => Number.isFinite(Number(t))).map((t, i) => ({ id: `extra-${i}`, time: Number(t), name: 'Blooming Espresso' })); // shots pulled while the app was closed: epoch seconds
         for (const k of ['requireAuth', 'noAuthApi', 'corsNoAuthHeader', 'authRateLimited']) if (k in o) dial[k] = !!o[k];
+        if (o.startShot && t0 === Infinity) { t0 = Date.now() - 3000; startEpoch = Date.now() / 1000; } // the held shot starts now
         if (typeof o.authDecision === 'string') dial.authDecision = o.authDecision;
         if (Number.isFinite(Number(o.authDelayMs))) dial.authDelayMs = Number(o.authDelayMs);
         if (Number.isFinite(Number(o.authExpiresSec))) dial.authExpiresSec = Number(o.authExpiresSec);
@@ -353,7 +356,8 @@ io.use((socket, next) => {
 });
 server.listen(PORT, '127.0.0.1', () => console.log('mock meticulous on', PORT));
 
-const t0 = Date.now();
+const boot = Date.now();
+let t0 = process.env.MOCK_HOLD_SHOT === '1' ? Infinity : boot; // the shot's clock: 3 s after this, the shot begins
 let idx = 0;
 setInterval(() => {
   const elapsed = (Date.now() - t0) / 1000 - 3;
@@ -397,6 +401,6 @@ setInterval(() => {
   }
   if (dialPayload && !payload.extracting) payload = { ...payload, ...dialPayload, sensors: dialPayload.sensors || { ...payload.sensors, t: Math.round(dial.temp * 10) / 10 } };
   io.emit('status', payload);
-  const e = (Date.now() - t0) / 1000;
+  const e = (Date.now() - boot) / 1000;
   io.emit('sensors', { t_ext_1: 102.9 + Math.sin(e / 5), t_ext_2: 103.4 + Math.cos(e / 7), t_bar_up: 84, t_bar_mu: 87.9, t_bar_md: 88.3, t_bar_down: 85.1, t_tube: 86.3, t_motor_temp: 29.3, lam_temp: 29.7, p: 299, m_pos: elapsed > 0 && elapsed < 30 ? elapsed * 1.5 : 0, m_spd: 1.79, m_pwr: elapsed > 0 && elapsed < 30 ? 25 : 0, m_cur: 0.8, bh_pwr: 30 + 20 * Math.sin(e / 3), bh_cur: 0.03, w_stat: true, motor_temp: 29.3, weight_pred: 0 });
 }, 100);

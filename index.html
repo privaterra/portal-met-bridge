@@ -10,7 +10,7 @@
   <title>portal-met-bridge</title>
   <meta name="description" content="Meticulous & Belka Portal conductivity data visualization & analysis: records, visualizes and analyzes the data produced by a Meticulous espresso machine and a Belka Portal conductivity sensor, shot by shot.">
   <link rel="stylesheet" href="vendor/uPlot.min.css" />
-  <link rel="stylesheet" href="css/app.css?v=0.23.0" />
+  <link rel="stylesheet" href="css/app.css?v=0.24.0" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 26 L10 8 L16 20 L22 6 L28 26' fill='none' stroke='%232447B8' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -76,6 +76,7 @@
           <button id="meticulous-disconnect" class="btn" disabled>Disconnect</button>
         </div>
         <p class="hint" id="meticulous-hint">Shots start recording on their own when the machine begins extracting.</p>
+        <p class="machine-auth-rail" id="machine-auth-rail" hidden>The machine asks for authorization. <button class="linkish" id="machine-pair-rail">Pair this app with it…</button></p>
         <p class="maint-reminder" id="maint-reminder" hidden><button class="linkish" data-goto="machine" id="maint-reminder-text"></button></p>
         <div class="brew" id="brew-controls" hidden>
           <h3>Brew</h3>
@@ -212,6 +213,16 @@
             </select>
           </label>
           <p class="hint" id="machine-via-note"></p>
+          <h3>Authorization</h3>
+          <p class="hint">A Meticulous can ask every device on the network to be <em>paired</em> before it may use the machine (the machine's own setting <em>require authorization</em>, changed on the machine). This app then needs to be let in once: ask at the machine — someone presses <em>Allow</em> on its dial — or type a pairing code from the machine's <em>Pair a device</em> screen. The machine gives this app a token, kept in this browser for this machine's address and sent with every request.</p>
+          <p class="status" id="machine-auth-status" data-level="idle"></p>
+          <label class="field narrow"><span>This app's name on the machine</span><input id="set-machine-device" type="text" maxlength="60" autocomplete="off" spellcheck="false" /></label>
+          <div class="row">
+            <button id="machine-pair" class="btn small primary" title="Ask at the machine, or enter a pairing code">Pair with the machine…</button>
+            <button id="machine-grant" class="btn small" title="As a paired device, get a one-time code that lets another device in" disabled>Code for another device…</button>
+            <button id="machine-unpair" class="btn small danger" title="Remove this machine's token from this browser" disabled>Forget this pairing</button>
+          </div>
+          <p class="hint" id="machine-grant-result"></p>
           <h3>Cleaning &amp; maintenance</h3>
           <label class="check"><input type="checkbox" id="set-maintenance" checked /> <span>Show the Meticulous cleaning &amp; maintenance schedule — adds a <em>Cleaning &amp; maintenance</em> part to the <button class="linkish" data-goto="machine">Machine</button> tab, with the date of each cleaning, a reminder of the next one, and the state of the piston after every brew</span></label>
           <label class="field"><span>A cleaning is due</span>
@@ -1347,6 +1358,30 @@
     </form>
   </dialog>
 
+  <dialog id="pair-dialog" class="modal narrow">
+    <form method="dialog">
+      <h2>Pair with the machine</h2>
+      <p class="hint" id="pair-sub"></p>
+      <label class="field"><span>This app's name on the machine</span><input id="pair-name" type="text" maxlength="60" autocomplete="off" spellcheck="false" /></label>
+      <h3>Ask at the machine</h3>
+      <p class="hint">Puts an <em>Allow / Deny</em> prompt on the machine's dial. Someone at the machine has a minute to press <em>Allow</em>.</p>
+      <div class="row align-end">
+        <button type="button" id="pair-ask" class="btn primary">Ask the machine</button>
+        <span class="inline-note" id="pair-ask-status"></span>
+      </div>
+      <h3>Or enter a pairing code</h3>
+      <p class="hint">From the machine's <em>Pair a device</em> screen, or from a device that is already paired. A code looks like <code>ABCD-EFGH</code> and lasts ten minutes.</p>
+      <div class="row align-end">
+        <label class="field narrow"><span>Pairing code</span><input id="pair-code" type="text" maxlength="12" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+        <button type="button" id="pair-code-go" class="btn">Pair with this code</button>
+      </div>
+      <p class="status" id="pair-error" data-level="bad"></p>
+      <div class="row end">
+        <button type="button" id="pair-cancel" class="btn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="refedit-dialog" class="modal">
     <form method="dialog">
       <h2>Edit reading</h2>
@@ -1419,6 +1454,6 @@
   </dialog>
 
   <div class="toast" id="toast" hidden></div>
-  <script type="module" src="js/main.js?v=0.23.0"></script>
+  <script type="module" src="js/main.js?v=0.24.0"></script>
 </body>
 </html>

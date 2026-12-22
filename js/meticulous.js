@@ -28,8 +28,14 @@
 //   GET  /api/v1/settings          machine settings
 //   GET  /api/v1/wifi/config       { config, status{ips,mac,hostname}, health{…} }
 //   GET  /api/v1/notifications     pending notifications
+//
+// Device authorization (backend 0.20 and later, js/machine-auth.js): when the
+// machine's `require_authorization` setting is on, every /api/v1 call needs a
+// bearer token and the socket.io handshake carries it as `auth: { token }`.
+// A call the machine refuses with 401 raises an 'unauthorized' event here.
 
 import { io } from '../vendor/socket.io.esm.min.js';
+import { authHeaders } from './machine-auth.js?v=0.24.0';
 
 export const DEFAULT_HOST = '127.0.0.1';
 
@@ -61,9 +67,10 @@ export function machineBaseUrl(input, { via = 'direct', pageOrigin = typeof loca
 }
 
 export class MeticulousClient extends EventTarget {
-  constructor(baseUrl, { via = 'direct' } = {}) {
+  constructor(baseUrl, { via = 'direct', token = '' } = {}) {
     super();
     this.via = via === 'server' ? 'server' : 'direct';
+    this.token = typeof token === 'string' ? token : ''; // the pairing token for this machine, when it asks for one
     this.directUrl = normalizeBaseUrl(baseUrl);
     this.baseUrl = machineBaseUrl(baseUrl, { via: this.via });
     this.socket = null;
@@ -77,7 +84,7 @@ export class MeticulousClient extends EventTarget {
   connect() {
     if (this.socket) return;
     this._emit('state', { state: 'connecting', url: this.baseUrl });
-    const opts = { transports: ['websocket', 'polling'], reconnection: true, reconnectionDelayMax: 10000, timeout: 8000 };
+    const opts = { transports: ['websocket', 'polling'], reconnection: true, reconnectionDelayMax: 10000, timeout: 8000, ...(this.token ? { auth: { token: this.token } } : {}) };
     if (this.via === 'server') {
       // socket.io on the proxy path: ws(s)://<page host>/machine/<host>/socket.io/…
       const u = new URL(this.baseUrl);
@@ -92,7 +99,8 @@ export class MeticulousClient extends EventTarget {
       this._emit('state', { state: 'disconnected', reason });
     });
     this.socket.on('connect_error', (err) => {
-      this._emit('state', { state: 'error', error: err?.message || String(err) });
+      // a refusal by the machine itself (not a network failure) carries what it said; socket.io does not retry those
+      this._emit('state', { state: 'error', error: err?.message || String(err), refused: err?.type !== 'TransportError' && !/timeout|xhr poll error|websocket error/i.test(err?.message || '') });
     });
     this.socket.on('status', (data) => {
       const s = normalizeStatus(data);
@@ -121,9 +129,20 @@ export class MeticulousClient extends EventTarget {
     this._emit('state', { state: 'disconnected' });
   }
 
+  /** fetch() to the machine with the pairing token; a 401 is announced once per call as 'unauthorized'. */
+  async _fetch(path, { timeoutMs = 10000, headers = {}, ...init } = {}) {
+    const r = await fetch(`${this.baseUrl}${path}`, { ...init, headers: { ...headers, ...authHeaders(this.token, this.via) }, signal: AbortSignal.timeout(timeoutMs) });
+    if (r.status === 401) this._emit('unauthorized', { path });
+    return r;
+  }
+
   async _get(path, timeoutMs = 10000) {
-    const r = await fetch(`${this.baseUrl}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!r.ok) throw new Error(`HTTP ${r.status} for ${path}`);
+    const r = await this._fetch(path, { timeoutMs });
+    if (!r.ok) {
+      const err = new Error(r.status === 401 ? `the machine asks for authorization (HTTP 401 for ${path})` : `HTTP ${r.status} for ${path}`);
+      err.status = r.status;
+      throw err;
+    }
     return parseLooseJson(await r.text());
   }
 
@@ -167,13 +186,8 @@ export class MeticulousClient extends EventTarget {
   /** Shot list, newest first. dumpData=false keeps it light. */
   async history({ maxResults = 50, query = '', dumpData = false, ids = [] } = {}) {
     const body = { query, ids, start_date: null, end_date: null, order_by: ['date'], sort: 'desc', max_results: maxResults, dump_data: dumpData };
-    const r = await fetch(`${this.baseUrl}/api/v1/history`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const r = await this._fetch('/api/v1/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 30000 });
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'the machine asks for authorization (HTTP 401)' : `HTTP ${r.status}`), { status: r.status });
     const json = parseLooseJson(await r.text());
     return json?.history || [];
   }
@@ -191,7 +205,7 @@ export class MeticulousClient extends EventTarget {
    * ESP refuses and 400 with the allowed list for an unknown action.
    */
   async action(name) {
-    const r = await fetch(`${this.baseUrl}/api/v1/action/${encodeURIComponent(name)}`, { method: 'POST', signal: AbortSignal.timeout(8000) });
+    const r = await this._fetch(`/api/v1/action/${encodeURIComponent(name)}`, { method: 'POST', timeoutMs: 8000 });
     const text = await r.text();
     let json = null;
     try {
@@ -200,7 +214,7 @@ export class MeticulousClient extends EventTarget {
       json = null;
     }
     if (!r.ok) {
-      const why = json?.error || (r.status === 409 ? 'the machine refused it (busy, or a motor-strain alarm is up)' : `HTTP ${r.status}`);
+      const why = r.status === 401 ? 'the machine asks for authorization — pair this app with it under Settings → Machine' : json?.error || (r.status === 409 ? 'the machine refused it (busy, or a motor-strain alarm is up)' : `HTTP ${r.status}`);
       const err = new Error(`${name}: ${why}`);
       err.status = r.status;
       err.allowed = json?.allowed_actions;
@@ -211,10 +225,10 @@ export class MeticulousClient extends EventTarget {
 
   /** Load a profile by id so the next start brews it (409 while the machine is busy). */
   async loadProfile(id) {
-    const r = await fetch(`${this.baseUrl}/api/v1/profile/load/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(10000) });
+    const r = await this._fetch(`/api/v1/profile/load/${encodeURIComponent(id)}`, { timeoutMs: 10000 });
     const text = await r.text();
     const json = text ? parseLooseJson(text) : null;
-    if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'the machine asks for authorization — pair this app with it under Settings → Machine' : json?.error || `HTTP ${r.status}`), { status: r.status });
     return json; // { name, id }
   }
 

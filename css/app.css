@@ -670,3 +670,12 @@ table.maint td.used { white-space: nowrap; min-width: 120px; }
 .maint-bar[data-state="soon"] > i { background: var(--amber); }
 .maint-bar[data-state="due"] > i { background: var(--bad); }
 table.maint td:nth-child(4) { min-width: 190px; }
+
+/* ---- v0.24: pairing with a machine that asks for authorization ---- */
+.machine-auth-rail { margin: 8px 0; padding: 7px 10px; border-left: 3px solid var(--amber); background: #fff9ec; font-size: 13px; }
+#machine-auth-status { padding: 7px 10px; border-left: 3px solid var(--ink-3); background: var(--paper-2); color: var(--ink); margin-bottom: 8px; }
+#machine-auth-status[data-level="ok"] { border-left-color: var(--ok); }
+#machine-auth-status[data-level="bad"] { border-left-color: var(--bad); background: #fdf1f2; }
+#pair-error:empty, #machine-grant-result:empty, #pair-ask-status:empty { display: none; }
+#pair-dialog h3 { margin: 16px 0 2px; font-size: 14px; }
+#pair-code { text-transform: uppercase; letter-spacing: 0.08em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; width: 11em; }

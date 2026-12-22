@@ -319,6 +319,26 @@ Meticulous's schedule is in weeks and months; the request was that a job should 
 
 Not done: weighting shots (a long pour-over profile is not a ristretto), and reading the machine's lifetime counter (`mileage`) to notice shots that have dropped out of the history list.
 
+## Device authorization (v0.24)
+
+Meticulous's backend 0.20 added optional device authorization; the app follows the API reference at api.meticulousespresso.com/api-docs (OpenAPI 3.1 and AsyncAPI 3.0 under `/api-docs/specs/`), read 22 December 2026. With `require_authorization` on, every `/api/v1/*` route except `GET /machine`, the profile images and the pairing endpoints answers `401` with `data.code = "UNAUTHORIZED"` unless the request carries `Authorization: Bearer <token>`; the socket.io handshake carries `auth: { token }`.
+
+`js/machine-auth.js` holds the calls (each takes a `fetchImpl`, so they are unit-tested) and the pure parts:
+
+- `validateAccess` — `GET /auth/validate`: 404 → an older backend (`supported: false`, admitted); 200 → admitted, with `required` and `tokenValid`; 401 → pairing needed.
+- `requestAccess` → `waitForApproval` (polls `GET /auth/request/<id>` every 1.5 s until approved / denied / expired, a little past the machine's 60 s) → `exchangeCode` (`POST /auth/token`). `grantCode` is `POST /auth/pairing?mode=grant`.
+- Tokens: `machineTokens` in the settings store, `{ '<machine origin>': { token, deviceId, deviceName, pairedAt } }` — keyed by the machine's own origin, whatever route the page takes to it. Not in `SETTINGS`, so not in a settings file; not in `exportAll`.
+
+`connectMeticulous()` is now async: validate first, then connect with the token. Not admitted → nothing connects; a click on Connect opens the pairing window, a connect on page load only shows the prompt in the rail (an access request lights up the dial and the machine allows five a minute). A `401` on any later call (`MeticulousClient._fetch` emits `unauthorized`) or a refused socket handshake runs validate again and, if the machine no longer admits the app, stops and asks to pair. The kept token is not deleted then: the entry tells Settings what was lost; pairing again replaces it.
+
+*The relay.* `serve.mjs`'s `/machine/` proxy deliberately strips `Authorization` (it is this origin's, e.g. Home Assistant ingress). The machine's token therefore travels as `X-Machine-Authorization: Bearer …`, which the proxy validates and sets as the upstream `Authorization`. The WebSocket upgrade needs nothing: socket.io sends `auth` in its own handshake packet.
+
+*CORS.* A direct request with `Authorization` is preflighted. Chrome 158 still lets `Access-Control-Allow-Headers: *` cover `Authorization`; Firefox and Safari do not, and the machine's real answer is not known here. So when validate with a token fails in the browser while `GET /machine` without one succeeds, `tokenNeedsProxy` is set and `machineVia()` returns `server` for that machine (when the page is served by `serve.mjs`).
+
+The mock (`tests/mock-meticulous.mjs`) implements the auth endpoints and takes `requireAuth`, `authDecision`, `authDelayMs`, `pairCode`, `signOutAll`, `noAuthApi`, `corsNoAuthHeader` on `/mock/dial`.
+
+Not verified: a real machine with authorization on — the exact text of a refused socket handshake, its CORS answer, and whether an existing socket is dropped when a token is revoked (the app relies on the next REST call's 401).
+
 ## Ideas not done yet
 
 - Read the Portal's status byte on a real unit to decide whether it is a battery percentage.

@@ -319,6 +319,11 @@ function handleMachineProxy(req, res, path) {
   const headers = { ...req.headers, host: `${target.host}:${target.port}` };
   // the machine gets the request, not this origin's credentials or where it came from
   for (const h of ['accept-encoding', 'cookie', 'authorization', 'origin', 'referer']) delete headers[h];
+  // … except the machine's own pairing token, which the page sends under its own name (js/machine-auth.js):
+  // X-Machine-Authorization: Bearer <token> becomes the machine's Authorization. Nothing else is accepted there.
+  const machineAuth = headers['x-machine-authorization'];
+  delete headers['x-machine-authorization'];
+  if (typeof machineAuth === 'string' && /^Bearer [A-Za-z0-9._~+/=-]{8,4096}$/.test(machineAuth)) headers.authorization = machineAuth;
   const up = http.request({ host: target.host, port: target.port, method: req.method, path: (m[2] || '/') + search, headers, timeout: 15000 }, (r) => {
     const h = { ...r.headers };
     // …and its answer may not set cookies or policy for this origin

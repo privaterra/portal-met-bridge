@@ -1,25 +1,26 @@
 // main.js — wires the devices, the recorder, storage, charts and export together.
 
-import { PortalBle, bluetoothSupported, environmentCheck, STEPS } from './portal-ble.js?v=0.23.0';
-import { MeticulousClient, machineSamplesFromSavedShot, normalizeBaseUrl, machineBaseUrl, extractionEndSec, DEFAULT_HOST } from './meticulous.js?v=0.23.0';
-import { MachinePanel, WINDOW_SEC, VIEW_SPANS } from './machine-panel.js?v=0.23.0';
-import { ShotRecorder, finalizeCheckpoint } from './recorder.js?v=0.23.0';
-import { Store, coffeeKey, deleteAllDatabases, LIST_KINDS } from './store.js?v=0.23.0';
-import { TimeChart, MassChart, CalibrationChart, CompareChart, COMPARE_COLORS } from './charts.js?v=0.23.0';
-import { analyzeShot, fitCalibration, fitForCoffee, estimateForShot, extractionYield, predictTds, beverageOf, beverageOverridden, beverageSource, beverageDefaultOf, profileTargetOf, profileFinalWeight, setBeveragePreference, grindMicrons, measuredEy, DEFAULTS } from './analysis.js?v=0.23.0';
-import { buildShotDigest, buildReviewMessages, compactProfile, renderMarkdown, reviewTitle, approxTokens, reviewProfileOf, ratingOf, ratingMaxOf, REVIEW_SECTIONS, PREP_STEPS } from './review.js?v=0.23.0';
-import { PROVIDERS, streamCompletion, listModels, testKey, maskKey, maxTokensFor, endpointRisk, isConnectorRejection } from './ai.js?v=0.23.0';
-import { COMMUNITY, subjectKey, communityMode, communityHow, communitySubjects, gatherCommunity, communityInstructions, communityMention, communityBlock, communityConnector, mcpCall } from './community.js?v=0.23.0';
-import { MAINTENANCE_SOURCE, MAINTENANCE_TASKS, MAINTENANCE_ROUTINE, MAINTENANCE_WARNINGS, MAINTENANCE_GREASE, cleanMaintenanceLog, recordMaintenance, undoMaintenance, mergeMaintenanceLogs, maintenanceStatus, maintenanceReminder, maintenanceShort, scheduleText, cleanShotTimes, intervalDays, daysText, MAINTENANCE_BASES, PACE_WINDOW_DAYS, PistonMonitor, cleanPistonResult } from './maintenance.js?v=0.23.0';
-import { CALIBRATION_WINDOW_MIN, ZERO_WITH, READING_SPREAD_WARN, refractometerOf, refractometerGuide, netWater, netTds, calibrationCandidate, averageReadings, buildReading, editReading, calibrationImpact, impactText, readingRows, coffeeCalibrations } from './refractometer.js?v=0.23.0';
-import { buildEnvelope, encodeHandoff, encodeForQr } from './beanconqueror.js?v=0.23.0';
-import { makeDemoShot } from './demo.js?v=0.23.0';
-import { chartToJpeg, legendOf, shotReportPdf, shotSamplesCsv, summaryRow, SUMMARY_COLUMNS, rowsToCsv, buildZip, download, stamp, slug, loadJsPdf, heatingJpeg, heatingPdf } from './export.js?v=0.23.0';
-import { THERMAL_SERIES, TEMP_KEYS, POWER_KEYS, SUMMARY_FIELDS, THERMAL_AI_SYSTEM, brewSpans, matchShot, buildRecord, seriesOf, compareRange, analyzeRecords, thermalCsvRows, thermalSummaryRows, thermalDigest, fmtSummary, fmtSpan, makeDemoThermalRows } from './thermal.js?v=0.23.0';
-import { REVIEW_FORMATS, reviewFile, reviewMarkdownFile } from './review-export.js?v=0.23.0';
-import { log, formatLine } from './log.js?v=0.23.0';
-import { files, Files, FILE_KINDS, DEFAULT_ROOT, cleanDirName } from './files.js?v=0.23.0';
-import { HeatMonitor, HEAT_RULES, HEAT_SENSORS, sensorTemp } from './heat.js?v=0.23.0';
+import { PortalBle, bluetoothSupported, environmentCheck, STEPS } from './portal-ble.js?v=0.24.0';
+import { validateAccess, requestAccess, waitForApproval, exchangeCode, grantCode, authMessage, describeAccess, cleanTokenStore, tokenFor, withToken, withoutToken, maskToken, cleanPairingCode, cleanDeviceName, defaultDeviceName, MachineAuthError } from './machine-auth.js?v=0.24.0';
+import { MeticulousClient, machineSamplesFromSavedShot, normalizeBaseUrl, machineBaseUrl, extractionEndSec, DEFAULT_HOST } from './meticulous.js?v=0.24.0';
+import { MachinePanel, WINDOW_SEC, VIEW_SPANS } from './machine-panel.js?v=0.24.0';
+import { ShotRecorder, finalizeCheckpoint } from './recorder.js?v=0.24.0';
+import { Store, coffeeKey, deleteAllDatabases, LIST_KINDS } from './store.js?v=0.24.0';
+import { TimeChart, MassChart, CalibrationChart, CompareChart, COMPARE_COLORS } from './charts.js?v=0.24.0';
+import { analyzeShot, fitCalibration, fitForCoffee, estimateForShot, extractionYield, predictTds, beverageOf, beverageOverridden, beverageSource, beverageDefaultOf, profileTargetOf, profileFinalWeight, setBeveragePreference, grindMicrons, measuredEy, DEFAULTS } from './analysis.js?v=0.24.0';
+import { buildShotDigest, buildReviewMessages, compactProfile, renderMarkdown, reviewTitle, approxTokens, reviewProfileOf, ratingOf, ratingMaxOf, REVIEW_SECTIONS, PREP_STEPS } from './review.js?v=0.24.0';
+import { PROVIDERS, streamCompletion, listModels, testKey, maskKey, maxTokensFor, endpointRisk, isConnectorRejection } from './ai.js?v=0.24.0';
+import { COMMUNITY, subjectKey, communityMode, communityHow, communitySubjects, gatherCommunity, communityInstructions, communityMention, communityBlock, communityConnector, mcpCall } from './community.js?v=0.24.0';
+import { MAINTENANCE_SOURCE, MAINTENANCE_TASKS, MAINTENANCE_ROUTINE, MAINTENANCE_WARNINGS, MAINTENANCE_GREASE, cleanMaintenanceLog, recordMaintenance, undoMaintenance, mergeMaintenanceLogs, maintenanceStatus, maintenanceReminder, maintenanceShort, scheduleText, cleanShotTimes, intervalDays, daysText, MAINTENANCE_BASES, PACE_WINDOW_DAYS, PistonMonitor, cleanPistonResult } from './maintenance.js?v=0.24.0';
+import { CALIBRATION_WINDOW_MIN, ZERO_WITH, READING_SPREAD_WARN, refractometerOf, refractometerGuide, netWater, netTds, calibrationCandidate, averageReadings, buildReading, editReading, calibrationImpact, impactText, readingRows, coffeeCalibrations } from './refractometer.js?v=0.24.0';
+import { buildEnvelope, encodeHandoff, encodeForQr } from './beanconqueror.js?v=0.24.0';
+import { makeDemoShot } from './demo.js?v=0.24.0';
+import { chartToJpeg, legendOf, shotReportPdf, shotSamplesCsv, summaryRow, SUMMARY_COLUMNS, rowsToCsv, buildZip, download, stamp, slug, loadJsPdf, heatingJpeg, heatingPdf } from './export.js?v=0.24.0';
+import { THERMAL_SERIES, TEMP_KEYS, POWER_KEYS, SUMMARY_FIELDS, THERMAL_AI_SYSTEM, brewSpans, matchShot, buildRecord, seriesOf, compareRange, analyzeRecords, thermalCsvRows, thermalSummaryRows, thermalDigest, fmtSummary, fmtSpan, makeDemoThermalRows } from './thermal.js?v=0.24.0';
+import { REVIEW_FORMATS, reviewFile, reviewMarkdownFile } from './review-export.js?v=0.24.0';
+import { log, formatLine } from './log.js?v=0.24.0';
+import { files, Files, FILE_KINDS, DEFAULT_ROOT, cleanDirName } from './files.js?v=0.24.0';
+import { HeatMonitor, HEAT_RULES, HEAT_SENSORS, sensorTemp } from './heat.js?v=0.24.0';
 import qrcode from '../vendor/qrcode.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -97,6 +98,7 @@ const SETTINGS = {
   autoAttach: { def: true, el: 'set-autoattach', bool: true },
   attachDelaySec: { def: 4, el: 'set-attach-delay', num: true, min: 1, max: 60 },
   machineVia: { def: 'auto', el: 'set-machine-via' },
+  machineDeviceName: { def: '', el: 'set-machine-device', max: 60 },
   maintenanceShow: { def: true, el: 'set-maintenance', bool: true },
   maintenanceBasis: { def: 'shots', el: 'set-maint-basis' },
   maintenanceShotsPerDay: { def: 2, el: 'set-maint-rate', num: true, min: 0.5, max: 30 },
@@ -231,10 +233,18 @@ async function settingChanged(key) {
 /** Side effects of a setting taking a new value. */
 function applySetting(key, v) {
   switch (key) {
+    case 'machineDeviceName':
+      renderMachineAuth();
+      break;
     case 'meticulousHost':
     case 'machineVia':
       $('meticulous-addr').textContent = settings.meticulousHost || DEFAULT_HOST;
       renderMachineVia();
+      if (key === 'meticulousHost') {
+        machineAccess = null; // another machine: not asked yet
+        tokenNeedsProxy = false;
+      }
+      renderMachineAuth();
       if (meticulous) {
         try {
           const url = machineBaseUrl(settings.meticulousHost || $('meticulous-host').value, { via: machineVia() });
@@ -428,7 +438,7 @@ const SETTING_LABELS = {
   dirReviews: 'reviews folder', dirBackups: 'backups folder', dirLogs: 'logs folder', autoBackup: 'automatic backup',
   aiProvider: 'AI provider', aiKeyAnthropic: 'Anthropic key', aiModelAnthropic: 'Claude model', aiKeyOpenai: 'OpenAI key', aiModelOpenai: 'OpenAI model', aiBaseOpenai: 'OpenAI endpoint',
   aiKeyGoogle: 'Gemini key', aiModelGoogle: 'Gemini model', aiGrindStepUm: 'grinder step', aiDrink: 'usual drink', aiNotes: 'standing notes', reviewFormat: 'review file format',
-  aiKeyXai: 'xAI key', aiModelXai: 'Grok model', settingsLayout: 'how Settings opens', maintenanceShow: 'cleaning & maintenance', maintenanceBasis: 'when a cleaning is due', maintenanceShotsPerDay: 'shots in a day of use', heatKeep: 'keep temperatures and power',
+  aiKeyXai: 'xAI key', aiModelXai: 'Grok model', settingsLayout: 'how Settings opens', machineDeviceName: "this app's name on the machine", maintenanceShow: 'cleaning & maintenance', maintenanceBasis: 'when a cleaning is due', maintenanceShotsPerDay: 'shots in a day of use', heatKeep: 'keep temperatures and power',
   communityEnabled: 'Meticulous Community', communityCoffee: 'Community: coffee', communityRoaster: 'Community: roaster', communityGrinder: 'Community: grinder', communityEspresso: 'Community: brews by origin and process',
   communityPourOver: 'Community: pour-over brews', communityProfiles: 'Community: brew profiles', communityVia: 'how Community reaches the AI',
   secVerdict: 'report: Verdict', secCompared: 'report: Shots compared', secStages: 'report: Stages', secStandsOut: 'report: What stands out', secHelped: 'report: What helped', secCommunity: 'report: Community comparison',
@@ -539,14 +549,16 @@ async function init() {
   document.body.classList.toggle('no-ratings', !ratingsOn());
   store.onChange = (kind) => scheduleAutoBackup(kind);
   await loadMaintenance();
+  machineTokens = cleanTokenStore(await store.getSetting('machineTokens', null)); // pairings with machines that ask for authorization
+  renderMachineAuth();
   renderMaintenanceExtra();
   renderRefGuide();
   applyHeatSettings();
   await probeAppServer().catch(() => {});
   renderMachineVia();
   renderLogStatus();
-  $('about-version').textContent = 'v0.23.0';
-  log.info('app', `portal-met-bridge v0.23.0 started · ${navigator.userAgent}`);
+  $('about-version').textContent = 'v0.24.0';
+  log.info('app', `portal-met-bridge v0.24.0 started · ${navigator.userAgent}`);
 
   const env = await environmentCheck();
   renderPortalSteps({ secure: env.secure, api: env.api, adapter: env.adapter });
@@ -591,6 +603,8 @@ async function init() {
  */
 function machineVia() {
   const pref = settings.machineVia || 'auto';
+  // the browser would not send this app's pairing token straight to the machine (see checkMachineAccess): the server's proxy can
+  if (tokenNeedsProxy && appServer?.machineProxy && machineToken()) return 'server';
   if (pref === 'server') return appServer?.machineProxy ? 'server' : 'direct';
   if (pref === 'direct') return 'direct';
   return location.protocol === 'https:' && appServer?.machineProxy ? 'server' : 'direct';
@@ -603,14 +617,102 @@ function renderMachineVia() {
   const pref = settings.machineVia || 'auto';
   const host = settings.meticulousHost || DEFAULT_HOST;
   let text;
-  if (via === 'server') text = `The page talks to the machine through the server that serves it (${location.host} → ${host}); the machine must be reachable from that server.`;
+  if (via === 'server' && tokenNeedsProxy && pref !== 'server' && location.protocol !== 'https:') text = `The browser will not send this app's pairing token straight to the machine (the machine's answer does not allow that header from another page), so the page talks to it through the server that serves it (${location.host} → ${host}).`;
+  else if (via === 'server') text = `The page talks to the machine through the server that serves it (${location.host} → ${host}); the machine must be reachable from that server.`;
   else if (pref === 'server') text = "This page is not served by portal-met-bridge's own server (no proxy), so the machine is reached directly.";
   else if (location.protocol === 'https:') text = 'This page is https and the server offers no proxy: a plain-http machine cannot be reached from here (mixed content). Open the http address, or serve with serve.mjs.';
   else text = `The browser talks to the machine directly at http://${host}.`;
   el.textContent = text;
 }
 
-function connectMeticulous() {
+// ---- device authorization (js/machine-auth.js): the machine may ask this app to be paired before it answers
+
+let tokenNeedsProxy = false; // set when a request with the token is blocked by the browser while one without it goes through
+let machineTokens = {}; // { '<machine origin>': { token, deviceId, deviceName, pairedAt } } — kept in this browser, never exported
+let machineAccess = null; // what the machine last said about this app (validateAccess), null when not asked
+let connectSeq = 0;
+
+/** The machine's own address (http://<host>) — what a pairing is kept under, however the page reaches it. */
+function machineOrigin(host = settings.meticulousHost || $('meticulous-host').value) {
+  try {
+    return normalizeBaseUrl(host);
+  } catch {
+    return '';
+  }
+}
+const machineToken = (host) => tokenFor(machineTokens, machineOrigin(host))?.token || '';
+const deviceName = () => cleanDeviceName(settings.machineDeviceName, defaultDeviceName(navigator.userAgent, navigator.platform));
+
+async function saveMachineTokens(next) {
+  machineTokens = cleanTokenStore(next);
+  await store.setSetting('machineTokens', machineTokens);
+}
+
+/** Settings → Machine → Authorization, and the prompt in the rail. */
+function renderMachineAuth() {
+  if (!$('machine-auth-status')) return;
+  const entry = tokenFor(machineTokens, machineOrigin());
+  const d = describeAccess(machineAccess, entry, { fmtDate });
+  const el = $('machine-auth-status');
+  el.textContent = d.text;
+  el.dataset.level = d.level === 'warn' ? 'bad' : d.level === 'ok' ? 'ok' : 'idle';
+  $('set-machine-device').placeholder = defaultDeviceName(navigator.userAgent, navigator.platform);
+  $('machine-pair').textContent = entry ? 'Pair again…' : 'Pair with the machine…';
+  $('machine-pair').disabled = machineAccess?.supported === false;
+  $('machine-grant').disabled = !d.canGrant;
+  $('machine-unpair').disabled = !entry;
+  $('machine-auth-rail').hidden = !d.needsPairing;
+}
+
+/**
+ * Ask the machine whether this app is admitted (with the kept token, if any).
+ * → the answer, or null when the machine could not be asked (unreachable: the caller carries on and reports that itself).
+ */
+async function checkMachineAccess(host, via) {
+  try {
+    machineAccess = await validateAccess({ baseUrl: machineBaseUrl(host, { via }), token: machineToken(host), via });
+    log.info('machine', `authorization: ${!machineAccess.supported ? 'not supported by this backend' : machineAccess.admitted ? `admitted (required: ${machineAccess.required}, token valid: ${machineAccess.tokenValid})` : 'pairing required'}`);
+  } catch (err) {
+    machineAccess = null;
+    log.warn('machine', `authorization check failed: ${err?.message || err}`);
+    // With a token the browser first asks the machine whether the Authorization header may be sent from this page (CORS).
+    // If the machine does not say yes, the request never leaves the browser — while the same request without a token works.
+    if (via === 'direct' && machineToken(host) && !tokenNeedsProxy && !(err instanceof MachineAuthError)) {
+      const open = await fetch(`${machineBaseUrl(host, { via })}/api/v1/machine`, { signal: AbortSignal.timeout(4000) }).then((r) => r.ok, () => false);
+      if (open && appServer?.machineProxy) {
+        tokenNeedsProxy = true;
+        log.warn('machine', "the browser blocks the pairing token on direct requests; using the server's proxy for this machine");
+        renderMachineVia();
+        return checkMachineAccess(host, machineVia());
+      }
+      if (open) $('meticulous-hint').textContent = "The machine answers, but the browser will not send this app's pairing token to it from this page. Serve the app with its own server (serve.mjs, the macOS app or the Home Assistant app), which passes the token on.";
+    }
+  }
+  renderMachineAuth();
+  return machineAccess;
+}
+
+/** The machine refused this app: stop, say so, and offer to pair. `ask` opens the pairing window (a click, not a page load). */
+function machineNeedsPairing({ ask = false, why = '' } = {}) {
+  machinePanel.detach();
+  meticulous?.disconnect();
+  meticulous = null;
+  setLink('meticulous', 'error', 'needs pairing');
+  $('meticulous-connect').disabled = false;
+  $('meticulous-disconnect').disabled = true;
+  $('brew-controls').hidden = true;
+  $('meticulous-hint').textContent = why || 'The machine asks for authorization: pair this app with it, then connect.';
+  renderMachineAuth();
+  if (ask) openPairDialog();
+}
+
+/**
+ * Connect to the machine. When it asks for authorization and this app is not
+ * (or no longer) paired, nothing is connected: a click on Connect opens the
+ * pairing window; a connection made on page load only shows the prompt, so the
+ * machine's dial is not lit up by every reload.
+ */
+async function connectMeticulous({ user = false } = {}) {
   const host = settings.meticulousHost || $('meticulous-host').value;
   const via = machineVia();
   let url;
@@ -624,9 +726,19 @@ function connectMeticulous() {
   if (meticulous) {
     machinePanel.detach();
     meticulous.disconnect();
+    meticulous = null;
   }
-  log.info('machine', `connecting to ${url}${via === 'server' ? ' (through the server)' : ''}`);
-  meticulous = new MeticulousClient(host, { via });
+  const seq = ++connectSeq;
+  setLink('meticulous', 'connecting', 'connecting');
+  $('meticulous-connect').disabled = true;
+  const access = await checkMachineAccess(host, via);
+  if (seq !== connectSeq) return; // another connect, or a disconnect, came in while the machine was being asked
+  if (access && !access.admitted) return machineNeedsPairing({ ask: user });
+  if (machineVia() !== via) return connectMeticulous({ user }); // the check found that the token has to go through the server
+  const token = machineToken(host);
+  log.info('machine', `connecting to ${url}${via === 'server' ? ' (through the server)' : ''}${token ? ` with this app's pairing (${maskToken(token)})` : ''}`);
+  const client = new MeticulousClient(host, { via, token });
+  meticulous = client;
   meticulous.addEventListener('state', (e) => {
     const d = e.detail;
     log.info('machine', `socket ${d.state}${d.error ? ': ' + d.error : ''}${d.reason ? ' (' + d.reason + ')' : ''}`);
@@ -647,7 +759,10 @@ function connectMeticulous() {
       piston.reset();
       renderHeat(null);
     }
+    // the live stream was refused, or broke: if the machine no longer admits this app, say that instead of retrying
+    if (d.state === 'error' && d.refused && meticulous === client) onMachineRefusal(client, host, via);
   });
+  meticulous.addEventListener('unauthorized', () => meticulous === client && onMachineRefusal(client, host, via));
   meticulous.addEventListener('status', (e) => onStatus(e.detail));
   meticulous.addEventListener('sensors', (e) => piston.onSensors(e.detail, performance.now()));
   meticulous.addEventListener('notification', (e) => piston.onNotification(e.detail));
@@ -660,10 +775,152 @@ function connectMeticulous() {
     },
     (err) => {
       log.warn('machine', `REST ping failed: ${err?.message || err}`);
+      if (err?.status === 401) return; // the 'unauthorized' event says it better
       $('meticulous-hint').textContent = 'No answer on /api/v1. Check the address under Settings (the machine serves on port 80) and that this Mac is on the same network.';
     },
   );
 }
+
+let refusalCheck = null;
+/** A request or the live stream was refused mid-session (the pairing was removed on the machine, or everyone was signed out). */
+function onMachineRefusal(client, host, via) {
+  if (refusalCheck) return;
+  refusalCheck = checkMachineAccess(host, via)
+    .then((access) => {
+      if (meticulous !== client || !access || access.admitted) return;
+      log.warn('machine', "the machine no longer accepts this app's pairing");
+      machineNeedsPairing({ why: "The machine no longer accepts this app's pairing — it was removed on the machine, or every device was signed out. Pair again." });
+      toast('The machine asks for authorization again: pair this app with it (Settings → Machine).', 'warn', 9000);
+    })
+    .finally(() => (refusalCheck = null));
+}
+
+// ---- the pairing window
+
+const pair = { abort: null, busy: false };
+
+function openPairDialog() {
+  const dlg = $('pair-dialog');
+  const origin = machineOrigin();
+  if (!origin) return toast('Enter the machine\'s address first (Settings → Machine).', 'error');
+  $('pair-sub').textContent = `Machine at ${origin.replace(/^https?:\/\//, '')}. Pairing lets this app — in this browser — use the machine; the token it is given stays in this browser.`;
+  $('pair-name').value = deviceName();
+  $('pair-code').value = '';
+  $('pair-error').textContent = '';
+  $('pair-ask-status').textContent = '';
+  setPairBusy(false);
+  if (!dlg.open) dlg.showModal();
+}
+
+function setPairBusy(busy) {
+  pair.busy = busy;
+  for (const id of ['pair-ask', 'pair-code-go', 'pair-name', 'pair-code']) $(id).disabled = busy;
+  $('pair-cancel').textContent = busy ? 'Stop waiting' : 'Cancel';
+}
+
+/** The token arrived: keep it, close the window, connect. */
+async function finishPairing(host, result) {
+  await saveMachineTokens(withToken(machineTokens, machineOrigin(host), result));
+  log.info('machine', `paired as "${result.device.name}" (device ${result.device.id || '?'}, token ${maskToken(result.token)})`);
+  machineAccess = null;
+  if ($('pair-dialog').open) $('pair-dialog').close();
+  toast(`Paired with the machine as “${result.device.name}”.`);
+  renderMachineAuth();
+  await connectMeticulous();
+}
+
+async function pairByAsking() {
+  if (pair.busy) return;
+  const host = settings.meticulousHost || $('meticulous-host').value;
+  const baseUrl = machineBaseUrl(host, { via: machineVia() });
+  const name = cleanDeviceName($('pair-name').value, deviceName());
+  const status = $('pair-ask-status');
+  $('pair-error').textContent = '';
+  const ctrl = new AbortController();
+  pair.abort = ctrl;
+  setPairBusy(true);
+  status.textContent = 'Asking the machine…';
+  try {
+    const req = await requestAccess({ baseUrl, name, signal: ctrl.signal });
+    log.info('machine', `access requested as "${name}" (request ${req.id}, ${req.expiresInSec} s to answer)`);
+    const answer = await waitForApproval({ baseUrl, id: req.id, expiresInSec: req.expiresInSec, signal: ctrl.signal, onTick: (left) => (status.textContent = `Now press Allow on the machine's dial — ${left} s left`) });
+    if (answer.status === 'cancelled') return void (status.textContent = 'Stopped. The prompt on the machine goes away by itself.');
+    if (answer.status !== 'approved') {
+      status.textContent = '';
+      log.info('machine', `access request ${answer.status}`);
+      return void ($('pair-error').textContent = authMessage({ code: answer.status === 'denied' ? 'DENIED' : 'EXPIRED' }));
+    }
+    status.textContent = 'Allowed — getting the token…';
+    await finishPairing(host, await exchangeCode({ baseUrl, code: answer.code, name, signal: ctrl.signal }));
+  } catch (err) {
+    status.textContent = '';
+    if (!ctrl.signal.aborted) {
+      $('pair-error').textContent = authMessage(err);
+      log.warn('machine', `pairing failed: ${err?.code || ''} ${err?.message || err}`);
+    }
+  } finally {
+    if (pair.abort === ctrl) pair.abort = null;
+    setPairBusy(false);
+  }
+}
+
+async function pairByCode() {
+  if (pair.busy) return;
+  const host = settings.meticulousHost || $('meticulous-host').value;
+  const c = cleanPairingCode($('pair-code').value);
+  if (!c.valid) return void ($('pair-error').textContent = 'A pairing code has 8 letters or digits, like ABCD-EFGH.');
+  $('pair-code').value = c.display;
+  $('pair-error').textContent = '';
+  setPairBusy(true);
+  try {
+    await finishPairing(host, await exchangeCode({ baseUrl: machineBaseUrl(host, { via: machineVia() }), code: c.code, name: cleanDeviceName($('pair-name').value, deviceName()) }));
+  } catch (err) {
+    $('pair-error').textContent = authMessage(err);
+    log.warn('machine', `pairing with a code failed: ${err?.code || ''} ${err?.message || err}`);
+  } finally {
+    setPairBusy(false);
+  }
+}
+
+$('pair-ask').addEventListener('click', pairByAsking);
+$('pair-code-go').addEventListener('click', pairByCode);
+$('pair-code').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  pairByCode();
+});
+$('pair-cancel').addEventListener('click', () => {
+  if (pair.abort) return pair.abort.abort(); // stop waiting; the window stays for another try
+  $('pair-dialog').close();
+});
+$('pair-dialog').addEventListener('close', () => pair.abort?.abort());
+$('machine-pair').addEventListener('click', openPairDialog);
+$('machine-pair-rail').addEventListener('click', openPairDialog);
+$('machine-unpair').addEventListener('click', async () => {
+  const origin = machineOrigin();
+  const entry = tokenFor(machineTokens, origin);
+  if (!entry) return;
+  const ok = await confirmDialog({ title: 'Forget this pairing?', body: `The token for the machine at ${origin.replace(/^https?:\/\//, '')} is removed from this browser. If the machine asks for authorization, this app must be paired again before it can connect. The machine keeps listing “${entry.deviceName || 'this app'}” until it is removed there.`, action: 'Forget pairing' });
+  if (!ok) return;
+  await saveMachineTokens(withoutToken(machineTokens, origin));
+  log.info('machine', `pairing for ${origin} forgotten`);
+  $('machine-grant-result').textContent = '';
+  if (meticulous) disconnectMeticulous();
+  await checkMachineAccess(settings.meticulousHost || $('meticulous-host').value, machineVia());
+  toast('Pairing forgotten.');
+});
+$('machine-grant').addEventListener('click', async () => {
+  const host = settings.meticulousHost || $('meticulous-host').value;
+  const out = $('machine-grant-result');
+  out.textContent = 'Asking the machine for a code…';
+  try {
+    const g = await grantCode({ baseUrl: machineBaseUrl(host, { via: machineVia() }), token: machineToken(host), via: machineVia() });
+    out.textContent = `Code for another device: ${g.display} — valid for ${Math.round(g.expiresInSec / 60)} minutes, once. Enter it on the other device where it asks for a pairing code.`;
+    log.info('machine', 'a pairing code for another device was issued');
+  } catch (err) {
+    out.textContent = authMessage(err);
+  }
+});
 
 /** Settings → Test connection: REST ping + device info, without touching the live socket. */
 async function testMeticulous() {
@@ -678,21 +935,35 @@ async function testMeticulous() {
   const via = machineVia();
   if (via === 'server') url = machineBaseUrl($('meticulous-host').value, { via });
   out.textContent = `Trying ${url} …`;
-  const probe = new MeticulousClient($('meticulous-host').value, { via });
+  const host = $('meticulous-host').value;
+  const pending = dirtySettings().includes('meticulousHost') ? ' — press Enter or Save settings to keep this address' : '';
   try {
     const t0 = performance.now();
-    const [stats, info] = await Promise.all([probe.ping(), probe.machineInfo().catch(() => null)]);
+    const probe = new MeticulousClient(host, { via, token: machineToken(host) });
+    // the device info is open to every caller; whether this app is admitted is a question of its own
+    const [info, access] = await Promise.all([probe.machineInfo().catch(() => null), validateAccess({ baseUrl: url, token: machineToken(host), via }).catch(() => null)]);
+    if (machineOrigin(host) === machineOrigin()) {
+      machineAccess = access;
+      renderMachineAuth();
+    }
+    if (access && !access.admitted) {
+      const ms = Math.round(performance.now() - t0);
+      out.textContent = `The machine answered in ${ms} ms${info?.name ? ` — ${info.name} · firmware ${info.firmware || '?'}` : ''} — and asks for authorization: ${machineToken(host) ? "it no longer accepts this app's pairing; pair again below" : 'this app is not paired with it yet; pair below'}${pending}`;
+      log.info('machine', `test ${url}: reachable, pairing required`);
+      return;
+    }
+    const stats = await probe.ping();
     const ms = Math.round(performance.now() - t0);
-    const pending = dirtySettings().includes('meticulousHost') ? ' — press Enter or Save settings to keep this address' : '';
-    out.textContent = `OK in ${ms} ms — ${info?.name || 'machine'} · firmware ${info?.firmware || '?'} · ${stats?.totalSavedShots ?? '?'} saved shots${pending}`;
+    out.textContent = `OK in ${ms} ms — ${info?.name || 'machine'} · firmware ${info?.firmware || '?'} · ${stats?.totalSavedShots ?? '?'} saved shots${access?.tokenValid ? ' · paired' : ''}${pending}`;
     log.info('machine', `test ${url}: ok ${ms} ms`, { firmware: info?.firmware, shots: stats?.totalSavedShots });
   } catch (err) {
-    out.textContent = `No answer: ${err?.message || err}. The machine serves on port 80; check the IP and that you are on the same network.`;
+    out.textContent = `No answer: ${err?.message || err}. The machine serves on port 80; check the IP and that you are on the same network.${machineToken(host) && via === 'direct' ? ' If the machine answers without a pairing but not with one, the browser may be blocking the token: try Reach the machine → through this app\'s server.' : ''}`;
     log.warn('machine', `test ${url} failed: ${err?.message || err}`);
   }
 }
 
 function disconnectMeticulous() {
+  connectSeq++; // a connect still asking the machine for access gives up
   log.info('machine', 'disconnect requested');
   machinePanel.detach();
   meticulous?.disconnect();
@@ -3241,7 +3512,7 @@ async function eraseEverything() {
 document.querySelectorAll('.view-tab').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
 $('mc-refresh-profiles').addEventListener('click', () => machinePanel.refreshProfiles());
 $('mc-refresh-stats').addEventListener('click', () => machinePanel.refreshStats());
-$('meticulous-connect').addEventListener('click', connectMeticulous);
+$('meticulous-connect').addEventListener('click', () => connectMeticulous({ user: true }));
 $('meticulous-disconnect').addEventListener('click', disconnectMeticulous);
 $('portal-connect').addEventListener('click', connectPortal);
 $('portal-disconnect').addEventListener('click', () => portal.disconnect());
@@ -5748,7 +6019,7 @@ $('an-saved-rows').addEventListener('click', async (e) => {
   }
 });
 
-window.__pb = { refreshMachineShotTimes, get machineShotTimes() { return machineShotTimes; }, tp, captureThermal, keepThermal, refreshThermalList, openThermalCompare, openThermalAnalysis, exportThermal, deleteThermal, tpTempChart, tpPowerChart, refCandidate, renderRefractometer, state, store, portal, recorder, timeChart, massChart, calChart, compareChart, compare, machinePanel, settings, log, files, heat, hist, an, piston, communityConfig, communityCache, buildQuery, openQueryDialog, renderMaintenance, get maintenance() { return maintLog; }, get pistonLast() { return pistonLast; }, runAutoBackup, stopEverything, openStopDialog, openShotDialog, openWeightDialog, openRatingDialog, openCompare, openAnalysis, runReview, refreshShotList, recoverUnfinishedShots, backfillMachineRecords, autosaveShotFiles, refreshProfileTargets, get meticulous() { return meticulous; } };
+window.__pb = { connectMeticulous, openPairDialog, renderMachineAuth, get machineTokens() { return machineTokens; }, get machineAccess() { return machineAccess; }, get tokenNeedsProxy() { return tokenNeedsProxy; }, refreshMachineShotTimes, get machineShotTimes() { return machineShotTimes; }, tp, captureThermal, keepThermal, refreshThermalList, openThermalCompare, openThermalAnalysis, exportThermal, deleteThermal, tpTempChart, tpPowerChart, refCandidate, renderRefractometer, state, store, portal, recorder, timeChart, massChart, calChart, compareChart, compare, machinePanel, settings, log, files, heat, hist, an, piston, communityConfig, communityCache, buildQuery, openQueryDialog, renderMaintenance, get maintenance() { return maintLog; }, get pistonLast() { return pistonLast; }, runAutoBackup, stopEverything, openStopDialog, openShotDialog, openWeightDialog, openRatingDialog, openCompare, openAnalysis, runReview, refreshShotList, recoverUnfinishedShots, backfillMachineRecords, autosaveShotFiles, refreshProfileTargets, get meticulous() { return meticulous; } };
 
 init().catch((err) => {
   console.error(err);

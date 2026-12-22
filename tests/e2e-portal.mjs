@@ -1309,6 +1309,130 @@ try {
   await page.evaluate(async () => { await window.__pb.store.deleteShot('refcal-shot'); await window.__pb.refreshShotList(); });
   await page.click('.view-tab[data-view="shots"]');
 
+  // ---- v0.24: a machine that asks for authorization — pairing at the machine or with a code, the token on every call
+  const authUi = () => page.evaluate(() => ({ status: document.querySelector('#machine-auth-status').textContent, level: document.querySelector('#machine-auth-status').dataset.level, rail: !document.querySelector('#machine-auth-rail').hidden, pair: `${document.querySelector('#machine-pair').textContent}:${document.querySelector('#machine-pair').disabled}`, grant: document.querySelector('#machine-grant').disabled, unpair: document.querySelector('#machine-unpair').disabled, link: document.querySelector('#meticulous-detail').textContent, connected: !!window.__pb.meticulous?.connected, via: window.__pb.meticulous?.via || null, hint: document.querySelector('#meticulous-hint').textContent, access: window.__pb.machineAccess, tokens: Object.keys(window.__pb.machineTokens), dialog: document.querySelector('#pair-dialog').open }));
+  const mockDial = () => page.evaluate(async (port) => (await fetch(`http://127.0.0.1:${port}/mock/dial`)).json(), MOCK_PORT);
+  if (!(await page.evaluate(() => window.__pb.meticulous?.connected))) {
+    await page.click('#meticulous-connect');
+    await page.waitForFunction(() => window.__pb.meticulous?.connected, null, { timeout: 8000 });
+  }
+  await page.waitForFunction(() => window.__pb.machineAccess, null, { timeout: 5000 });
+  const auth0 = await authUi();
+  check('a machine that does not ask for authorization connects as before; Settings says so, and no token is sent', auth0.connected && auth0.access.supported && auth0.access.admitted && auth0.access.required === false && auth0.level === 'ok' && /^The machine does not ask for authorization: any device on the network may use it\./.test(auth0.status) && !auth0.rail && auth0.pair === 'Pair with the machine…:false' && auth0.grant && auth0.unpair && auth0.tokens.length === 0 && (await mockDial()).lastSocketToken === false, JSON.stringify(auth0));
+  // authorization is switched on at the machine: the next request is refused, and the app says what to do
+  await dialCfg({ requireAuth: true, authDecision: 'deny', authDelayMs: 300 });
+  await page.evaluate(() => window.__pb.machinePanel.refreshStats());
+  await page.waitForFunction(() => !document.querySelector('#machine-auth-rail').hidden, null, { timeout: 8000 });
+  const auth1 = await authUi();
+  check('when the machine starts asking for authorization the app stops, says so in the rail and in Settings, and offers to pair', !auth1.connected && auth1.link === 'needs pairing' && auth1.rail && auth1.level === 'bad' && auth1.status === 'The machine asks for authorization, and this app is not paired with it yet.' && /no longer accepts this app's pairing|asks for authorization/.test(auth1.hint) && auth1.access.admitted === false && !auth1.dialog, JSON.stringify(auth1));
+  await page.click('.view-tab[data-view="settings"]');
+  await page.click('#meticulous-test');
+  await page.waitForFunction(() => /asks for authorization|No answer/.test(document.querySelector('#meticulous-test-result').textContent), null, { timeout: 8000 });
+  check('Test connection tells an unpaired app from an unreachable machine', /^The machine answered in \d+ ms — MeticulousMock · firmware [^ ]+ — and asks for authorization: this app is not paired with it yet; pair below/.test(await page.textContent('#meticulous-test-result')), (await page.textContent('#meticulous-test-result')).trim());
+  // Connect (a click) opens the pairing window; the person at the machine says no
+  await page.click('.view-tab[data-view="shots"]');
+  await page.click('#meticulous-connect');
+  await page.waitForSelector('#pair-dialog[open]', { timeout: 8000 });
+  const dlg0 = await page.evaluate(() => ({ sub: document.querySelector('#pair-sub').textContent, name: document.querySelector('#pair-name').value, code: document.querySelector('#pair-code').value }));
+  check('Connect opens the pairing window with the machine\'s address and a name for this app', /^Machine at (127\.0\.0\.1|localhost):\d+\./.test(dlg0.sub) && /^portal-met-bridge \(Chrome on [A-Za-z]+\)$/.test(dlg0.name) && dlg0.code === '', JSON.stringify(dlg0));
+  await page.click('#pair-ask');
+  await page.waitForFunction(() => document.querySelector('#pair-error').textContent.length > 0, null, { timeout: 10000 });
+  const denied = await page.evaluate(() => ({ err: document.querySelector('#pair-error').textContent, open: document.querySelector('#pair-dialog').open, askOff: document.querySelector('#pair-ask').disabled, tokens: Object.keys(window.__pb.machineTokens).length }));
+  check('Deny on the machine: the window says so, stays open for another try, and nothing is kept', denied.err === 'Access was denied on the machine.' && denied.open && !denied.askOff && denied.tokens === 0 && /^portal-met-bridge \(Chrome on/.test((await mockDial()).lastAuthRequest.name), JSON.stringify(denied));
+  // …then Allow
+  await dialCfg({ authDecision: 'approve', authDelayMs: 1300 });
+  await page.fill('#pair-name', 'E2E laptop');
+  await page.click('#pair-ask');
+  await page.waitForFunction(() => /press Allow/.test(document.querySelector('#pair-ask-status').textContent), null, { timeout: 5000 });
+  const waiting = await page.evaluate(() => ({ status: document.querySelector('#pair-ask-status').textContent, askOff: document.querySelector('#pair-ask').disabled, cancel: document.querySelector('#pair-cancel').textContent }));
+  check('while the machine waits for an answer the window counts down and offers to stop waiting', /^Now press Allow on the machine's dial — \d+ s left$/.test(waiting.status) && waiting.askOff && waiting.cancel === 'Stop waiting', JSON.stringify(waiting));
+  await page.waitForFunction(() => window.__pb.meticulous?.connected && window.__pb.meticulous.lastStatus && !document.querySelector('#pair-dialog').open, null, { timeout: 15000 });
+  await page.evaluate(() => window.__pb.machinePanel.refreshStats());
+  await page.waitForTimeout(300);
+  const auth2 = await authUi();
+  const paired = await page.evaluate(async () => {
+    const { machineTokens, store, log, meticulous } = window.__pb;
+    const [origin, entry] = Object.entries(machineTokens)[0];
+    const doc = JSON.stringify(await store.exportAll());
+    return { origin, name: entry.deviceName, id: entry.deviceId, tokenLen: entry.token.length, clientHasToken: meticulous.token === entry.token, inBackup: doc.includes(entry.token), inLog: log.ring.some((e) => JSON.stringify(e).includes(entry.token)), stored: Object.keys((await store.getSetting('machineTokens')) || {}).length, toast: document.querySelector('#toast').textContent };
+  });
+  const md2 = await mockDial();
+  check('Allow on the machine: the app gets its token, keeps it for this machine\'s address and connects', auth2.connected && !auth2.dialog && !auth2.rail && paired.name === 'E2E laptop' && /^dev_/.test(paired.id) && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(paired.origin) && paired.tokenLen > 20 && paired.clientHasToken && paired.stored === 1 && md2.lastPairedDevice.name === 'E2E laptop' && /Paired with the machine as “E2E laptop”/.test(paired.toast), JSON.stringify({ auth2: { ...auth2, access: undefined }, paired }));
+  check('the token goes out with the live stream and with every request', md2.lastSocketToken === true && md2.lastApiAuthorized === true && md2.authTokenCount === 1 && /Blooming Espresso/.test(await page.textContent('#mc-stats')), JSON.stringify({ sock: md2.lastSocketToken, api: md2.lastApiAuthorized }));
+  check('the token stays in this browser: it is in no backup and in no log line', !paired.inBackup && !paired.inLog);
+  check('Settings shows the pairing and can make a code for another device', auth2.level === 'ok' && /^The machine asks for authorization, and this app is paired as “E2E laptop” since /.test(auth2.status) && auth2.pair === 'Pair again…:false' && !auth2.grant && !auth2.unpair, JSON.stringify({ status: auth2.status, pair: auth2.pair }));
+  await page.click('.view-tab[data-view="settings"]');
+  await page.click('#machine-grant');
+  await page.waitForFunction(() => /Code for another device|machine/i.test(document.querySelector('#machine-grant-result').textContent) && !/Asking/.test(document.querySelector('#machine-grant-result').textContent), null, { timeout: 5000 });
+  check('"Code for another device…" shows a one-time code from the machine', /^Code for another device: [0-9A-Z]{4}-[0-9A-Z]{4} — valid for 10 minutes, once\./.test(await page.textContent('#machine-grant-result')), await page.textContent('#machine-grant-result'));
+  // a later connection (a page load, say) uses the kept token without asking anyone
+  await page.click('.view-tab[data-view="shots"]');
+  await page.click('#meticulous-disconnect');
+  await page.evaluate(() => window.__pb.connectMeticulous());
+  await page.waitForFunction(() => window.__pb.meticulous?.connected, null, { timeout: 8000 });
+  check('once paired, connecting again needs no one at the machine', !(await page.evaluate(() => document.querySelector('#pair-dialog').open)) && (await mockDial()).lastSocketToken === true);
+  // through this app's server the token travels under its own header and reaches the machine as Authorization
+  await page.click('.view-tab[data-view="settings"]');
+  await page.selectOption('#set-machine-via', 'server');
+  await page.waitForFunction(() => window.__pb.meticulous?.via === 'server' && window.__pb.meticulous.connected, null, { timeout: 10000 });
+  await dialCfg({}); // (no change: read the dial after the next request)
+  await page.evaluate(() => window.__pb.machinePanel.refreshStats());
+  await page.waitForTimeout(300);
+  const viaProxy = await mockDial();
+  check('through the server\'s proxy the machine still gets the token (and the page\'s own Authorization header is not what carries it)', viaProxy.lastApiAuthorized === true && viaProxy.lastSocketToken === true && (await page.evaluate(async () => (await fetch(`machine/${window.__pb.settings.meticulousHost}/api/v1/history/stats`, { headers: { Authorization: `Bearer ${Object.values(window.__pb.machineTokens)[0].token}` } })).status)) === 401, JSON.stringify({ api: viaProxy.lastApiAuthorized }));
+  await page.selectOption('#set-machine-via', 'auto');
+  await page.waitForFunction(() => window.__pb.meticulous?.via === 'direct' && window.__pb.meticulous.connected, null, { timeout: 10000 });
+  // every device is signed out on the machine: the kept token stops working
+  await dialCfg({ signOutAll: true });
+  await page.evaluate(() => window.__pb.machinePanel.refreshStats());
+  await page.waitForFunction(() => !document.querySelector('#machine-auth-rail').hidden, null, { timeout: 8000 });
+  const auth3 = await authUi();
+  check('when the pairing is removed on the machine the app notices on the next request and asks to be paired again', !auth3.connected && auth3.rail && auth3.level === 'bad' && /no longer accepts this app's pairing \(paired as “E2E laptop” since .*Pair again\.$/.test(auth3.status) && auth3.pair === 'Pair again…:false' && /no longer accepts this app's pairing/.test(auth3.hint), JSON.stringify({ status: auth3.status, hint: auth3.hint }));
+  // pairing with a code from the machine's "Pair a device" screen
+  await dialCfg({ pairCode: 'WXYZ2345' });
+  await page.click('.view-tab[data-view="shots"]');
+  await page.click('#machine-pair-rail');
+  await page.waitForSelector('#pair-dialog[open]');
+  await page.fill('#pair-code', 'abc');
+  await page.click('#pair-code-go');
+  check('a code that cannot be one is not sent', (await page.textContent('#pair-error')) === 'A pairing code has 8 letters or digits, like ABCD-EFGH.');
+  await page.fill('#pair-code', 'AAAA-BBBB');
+  await page.click('#pair-code-go');
+  await page.waitForFunction(() => /does not know that code/.test(document.querySelector('#pair-error').textContent), null, { timeout: 5000 });
+  check('a wrong code is refused by the machine, and the window says why', /^The machine does not know that code: it may be mistyped, more than 10 minutes old, or already used\./.test(await page.textContent('#pair-error')));
+  await page.fill('#pair-code', 'wxyz 2345');
+  await page.press('#pair-code', 'Enter');
+  await page.waitForFunction(() => window.__pb.meticulous?.connected && !document.querySelector('#pair-dialog').open, null, { timeout: 10000 });
+  const auth4 = await authUi();
+  check('a pairing code from the machine pairs the app without the prompt', auth4.connected && auth4.via === 'direct' && !auth4.rail && auth4.tokens.length === 1 && (await mockDial()).authTokenCount === 1, JSON.stringify({ ...auth4, access: undefined }));
+  // a machine whose answer does not let a browser send the token directly: the app goes through its own server
+  await page.click('#meticulous-disconnect');
+  await dialCfg({ corsNoAuthHeader: true });
+  await page.click('#meticulous-connect');
+  await page.waitForFunction(() => window.__pb.meticulous?.connected && window.__pb.meticulous.via === 'server', null, { timeout: 15000 });
+  const blocked = await page.evaluate(() => ({ needs: window.__pb.tokenNeedsProxy, via: window.__pb.meticulous.via, note: document.querySelector('#machine-via-note').textContent, pref: window.__pb.settings.machineVia, dialog: document.querySelector('#pair-dialog').open }));
+  check('when the browser will not send the token straight to the machine, the app notices and uses its server\'s proxy instead', blocked.needs && blocked.via === 'server' && blocked.pref === 'auto' && !blocked.dialog && /^The browser will not send this app's pairing token straight to the machine/.test(blocked.note), JSON.stringify(blocked));
+  await dialCfg({ corsNoAuthHeader: false });
+  // forgetting the pairing; then a machine with authorization off, and one from before the feature
+  await page.click('.view-tab[data-view="settings"]');
+  await page.click('#machine-unpair');
+  await page.waitForSelector('#confirm-dialog[open]');
+  const forgetText = await page.evaluate(() => `${document.querySelector('#confirm-title').textContent} | ${document.querySelector('#confirm-body').textContent}`);
+  await page.click('#confirm-go');
+  await page.waitForFunction(() => Object.keys(window.__pb.machineTokens).length === 0 && !document.querySelector('#machine-auth-rail').hidden, null, { timeout: 8000 });
+  const auth5 = await authUi();
+  check('Forget this pairing removes the token from this browser after asking, and the machine then wants a pairing again', /^Forget this pairing\? \| The token for the machine at (127\.0\.0\.1|localhost):\d+ is removed from this browser\./.test(forgetText) && !auth5.connected && auth5.unpair && auth5.status === 'The machine asks for authorization, and this app is not paired with it yet.' && (await page.evaluate(async () => Object.keys((await window.__pb.store.getSetting('machineTokens')) || {}).length)) === 0, JSON.stringify({ forgetText, status: auth5.status }));
+  await dialCfg({ requireAuth: false, noAuthApi: true });
+  await page.click('#meticulous-test');
+  await page.waitForFunction(() => /^OK in/.test(document.querySelector('#meticulous-test-result').textContent), null, { timeout: 8000 });
+  const old = await authUi();
+  check('a machine from before device authorization: nothing to pair, and it connects as it always did', /no device authorization \(it is older than the feature\): nothing to pair\.$/.test(old.status) && old.pair === 'Pair with the machine…:true' && !old.rail && old.access.supported === false, JSON.stringify({ status: old.status, pair: old.pair }));
+  await dialCfg({ noAuthApi: false });
+  await page.click('.view-tab[data-view="shots"]');
+  await page.click('#meticulous-connect');
+  await page.waitForFunction(() => window.__pb.meticulous?.connected && window.__pb.meticulous.via === 'direct', null, { timeout: 8000 });
+  check('with authorization switched off again the app connects directly, without a token', (await mockDial()).lastSocketToken === false && !(await page.evaluate(() => document.querySelector('#pair-dialog').open)));
+
   // Disconnect path
   await page.click('#portal-disconnect');
   await page.waitForTimeout(300);
@@ -1523,8 +1647,13 @@ try {
   const quitRes = await fetch('http://127.0.0.1:8799/api/quit', { method: 'POST' }).then((r) => r.json());
   const exitCode = await Promise.race([spareExit, new Promise((r) => setTimeout(() => r('timeout'), 4000))]);
   check('POST api/quit stops the server process (what "Also stop the local server" does)', quitRes.stopping === true && exitCode === 0, JSON.stringify({ quitRes, exitCode }));
-  const unexpected = errors.filter((e) => !/bad-model|404 \(Not Found\)|400 \(Bad Request\)|405 \(Method Not Allowed\)|503 \(Service Unavailable\)|Refused to execute inline|violates the following Content Security Policy directive:? ['"]script-src/.test(e)); // …and the policy check injects inline script on purpose // the deliberate wrong-model request logs a 404, the refused file paths 400s, the Community-is-down check a 503
-  check('no page errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 300));
+  const unexpectedAll = errors.filter((e) => !/bad-model|401 \(Unauthorized\)|404 \(Not Found\)|400 \(Bad Request\)|405 \(Method Not Allowed\)|503 \(Service Unavailable\)|Refused to execute inline|violates the following Content Security Policy directive:? ['"]script-src/.test(e)); // …and the policy check injects inline script on purpose // the deliberate wrong-model request logs a 404, the refused file paths 400s, the Community-is-down check a 503
+  // v0.24's checks cause these on purpose: 401s from a machine that asks for authorization, and one request the browser blocks
+  // because the (mock) machine's CORS answer leaves the Authorization header out — each of those logs a net::ERR_FAILED beside it
+  const corsBlocked = unexpectedAll.filter((e) => /\/api\/v1\/auth\/validate' from origin .* blocked by CORS policy: Request header field authorization is not allowed/.test(e));
+  let failedAllowance = corsBlocked.length;
+  const unexpected = unexpectedAll.filter((e) => !corsBlocked.includes(e) && !(/^Failed to load resource: net::ERR_FAILED$/.test(e) && failedAllowance-- > 0));
+  check('no page errors', unexpected.length === 0, [...new Set(unexpected)].join(' | ').slice(0, 900));
 
   if (headed) await page.waitForTimeout(5000);
   await browser.close();

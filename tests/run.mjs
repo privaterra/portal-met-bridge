@@ -1974,4 +1974,161 @@ await test('cleaning schedule (v0.23): the page has the two settings, the table 
   assert.ok(main.includes('meticulous.history({ maxResults: 500, dumpData: false })') && main.includes("store.setSetting('machineShotTimes'"));
 });
 
+// ------------------------------------------------------------------ v0.24 --
+const mauth = await import('../js/machine-auth.js');
+
+/** A machine for the auth calls: routes → [status, body, headers]; records what was asked. */
+function fakeMachine(routes) {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(url);
+    const key = `${init.method || 'GET'} ${u.pathname}${u.search}`;
+    calls.push({ key, headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : undefined });
+    let r = routes[key];
+    if (typeof r === 'function') r = r(calls.filter((c) => c.key === key).length);
+    if (!r) r = [404, { error: 'NOT_FOUND', description: '' }];
+    const [status, body, headers = {}] = r;
+    return { status, ok: status >= 200 && status < 300, text: async () => (body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)), headers: { get: (k) => headers[k] ?? null } };
+  };
+  return { fetchImpl, calls };
+}
+
+await test('machine authorization (v0.24): asking whether this app is admitted, pairing at the machine or with a code, and what each refusal means', async () => {
+  const { validateAccess, requestAccess, pollAccess, waitForApproval, exchangeCode, grantCode, authMessage, errorCode, MachineAuthError, authHeaders } = mauth;
+  const baseUrl = 'http://192.168.1.20';
+  const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.abc-DEF_123.sig~+/=';
+  const unauthorized = [401, { error: 'Unauthorized', description: 'pair first', data: { code: 'UNAUTHORIZED' } }];
+  // the token's header: Authorization straight to the machine, X-Machine-Authorization through this app's server; nothing for no token or junk
+  assert.deepEqual(authHeaders(TOKEN), { Authorization: `Bearer ${TOKEN}` });
+  assert.deepEqual(authHeaders(TOKEN, 'server'), { 'X-Machine-Authorization': `Bearer ${TOKEN}` });
+  assert.deepEqual([authHeaders(''), authHeaders(null), authHeaders('a b\r\nX-Evil: 1'), authHeaders('short')], [{}, {}, {}, {}], 'no header without a token, and never one that could carry a second header');
+  // validate: an older backend (404) has no authorization; 200 admits; 401 asks for pairing
+  let m = fakeMachine({});
+  assert.deepEqual(await validateAccess({ baseUrl, fetchImpl: m.fetchImpl }), { supported: false, admitted: true, required: false, tokenValid: false, local: false, device: null });
+  assert.deepEqual(m.calls[0], { key: 'GET /api/v1/auth/validate', headers: {}, body: undefined }, 'no token, no Authorization header (and so no CORS preflight)');
+  m = fakeMachine({ 'GET /api/v1/auth/validate': [200, { required: false, local: false, token_valid: false, device: null }] });
+  assert.deepEqual(await validateAccess({ baseUrl, fetchImpl: m.fetchImpl }), { supported: true, admitted: true, required: false, tokenValid: false, local: false, device: null });
+  m = fakeMachine({ 'GET /api/v1/auth/validate': unauthorized });
+  assert.deepEqual(await validateAccess({ baseUrl, fetchImpl: m.fetchImpl }), { supported: true, admitted: false, required: true, tokenValid: false, local: false, device: null });
+  m = fakeMachine({ 'GET /api/v1/auth/validate': [200, { required: true, local: false, token_valid: true, device: { id: 'dev_01', name: 'My laptop', extra: '<img>' } }] });
+  assert.deepEqual(await validateAccess({ baseUrl, token: TOKEN, fetchImpl: m.fetchImpl }), { supported: true, admitted: true, required: true, tokenValid: true, local: false, device: { id: 'dev_01', name: 'My laptop' } });
+  assert.deepEqual(m.calls[0].headers, { Authorization: `Bearer ${TOKEN}` });
+  m = fakeMachine({ 'GET /api/v1/auth/validate': [200, { required: true, local: false, token_valid: true, device: null }] });
+  await validateAccess({ baseUrl: 'http://localhost:8787/machine/192.168.1.20', token: TOKEN, via: 'server', fetchImpl: m.fetchImpl });
+  assert.deepEqual(m.calls[0].headers, { 'X-Machine-Authorization': `Bearer ${TOKEN}` }, "through the server the page's own Authorization header is left alone");
+  m = fakeMachine({ 'GET /api/v1/auth/validate': [502, '<html>bad gateway</html>'] });
+  await assert.rejects(validateAccess({ baseUrl, fetchImpl: m.fetchImpl }), (e) => e instanceof MachineAuthError && e.status === 502);
+  await assert.rejects(validateAccess({ baseUrl, fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), TypeError, 'an unreachable machine is not an answer');
+  // asking at the machine
+  m = fakeMachine({ 'POST /api/v1/auth/request': [202, { id: 'req_01J9Z8K3M4', expires_in: 60 }] });
+  assert.deepEqual(await requestAccess({ baseUrl, name: '  Chrome\non macOS  ', fetchImpl: m.fetchImpl }), { id: 'req_01J9Z8K3M4', expiresInSec: 60 });
+  assert.deepEqual([m.calls[0].body, m.calls[0].headers], [{ name: 'Chrome on macOS' }, { 'Content-Type': 'application/json' }]);
+  const refused = async (route, fn) => fn(fakeMachine(route).fetchImpl).then(() => null, (e) => [e.status, e.code, e.retryAfterSec]);
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/request': [409, { error: 'x', description: 'busy', data: { code: 'REQUEST_PENDING' } }] }, (f) => requestAccess({ baseUrl, name: 'a', fetchImpl: f })), [409, 'REQUEST_PENDING', null]);
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/request': [429, { error: 'x', description: 'slow down' }, { 'Retry-After': '42' }] }, (f) => requestAccess({ baseUrl, name: 'a', fetchImpl: f })), [429, 'TOO_MANY_ATTEMPTS', 42], 'the code is told from the status when the body does not carry one');
+  assert.deepEqual(await refused({}, (f) => requestAccess({ baseUrl, name: 'a', fetchImpl: f })), [404, 'NOT_SUPPORTED', null]);
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/request': [202, { id: '../../x y', expires_in: 60 }] }, (f) => requestAccess({ baseUrl, name: 'a', fetchImpl: f })), [202, '', null], 'an id that could not be put in a URL is refused');
+  // polling the prompt
+  m = fakeMachine({ 'GET /api/v1/auth/request/req_1': (n) => (n < 3 ? [200, { status: 'pending' }] : [200, { status: 'approved', code: 'abcd-efgh', expires_in: 600 }]) });
+  assert.deepEqual(await pollAccess({ baseUrl, id: 'req_1', fetchImpl: m.fetchImpl }), { status: 'pending' });
+  const ticks = [];
+  let clock = 0;
+  const waitOpts = { baseUrl, id: 'req_1', expiresInSec: 60, fetchImpl: m.fetchImpl, now: () => clock, sleep: async (ms) => { clock += ms; }, onTick: (left) => ticks.push(left) };
+  assert.deepEqual(await waitForApproval(waitOpts), { status: 'approved', code: 'ABCDEFGH' });
+  assert.deepEqual(ticks, [60, 59], 'a countdown before each poll');
+  for (const st of ['denied', 'expired']) assert.deepEqual(await waitForApproval({ ...waitOpts, fetchImpl: fakeMachine({ 'GET /api/v1/auth/request/req_1': [200, { status: st }] }).fetchImpl }), { status: st });
+  assert.deepEqual(await waitForApproval({ ...waitOpts, fetchImpl: fakeMachine({}).fetchImpl }), { status: 'expired' }, 'a request the machine no longer knows has expired');
+  clock = 0;
+  assert.deepEqual(await waitForApproval({ ...waitOpts, onTick: undefined, fetchImpl: fakeMachine({ 'GET /api/v1/auth/request/req_1': [200, { status: 'pending' }] }).fetchImpl }), { status: 'expired' }, 'nobody answered: it gives up a little after the machine does');
+  assert.ok(clock >= 63000 && clock < 66000, `${clock}`);
+  const stop = new AbortController();
+  stop.abort();
+  assert.deepEqual(await waitForApproval({ ...waitOpts, signal: stop.signal }), { status: 'cancelled' });
+  clock = 0;
+  let n = 0;
+  assert.deepEqual(await waitForApproval({ ...waitOpts, onTick: undefined, fetchImpl: async (...a) => { if (++n < 3) throw new TypeError('Failed to fetch'); return fakeMachine({ 'GET /api/v1/auth/request/req_1': [200, { status: 'denied' }] }).fetchImpl(...a); } }), { status: 'denied' }, 'a poll that fails is tried again');
+  await assert.rejects(pollAccess({ baseUrl, id: 'r', fetchImpl: fakeMachine({ 'GET /api/v1/auth/request/r': [200, { status: 'approved', code: 'x' }] }).fetchImpl }), /no pairing code/);
+  // exchanging a code for the token
+  m = fakeMachine({ 'POST /api/v1/auth/token': [200, { token: TOKEN, device: { id: 'dev_01', name: 'My laptop' } }] });
+  assert.deepEqual(await exchangeCode({ baseUrl, code: 'abcd efgh', name: 'My laptop', fetchImpl: m.fetchImpl }), { token: TOKEN, device: { id: 'dev_01', name: 'My laptop' } });
+  assert.deepEqual(m.calls[0].body, { code: 'ABCD-EFGH', name: 'My laptop' });
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/token': [401, { error: 'x', description: 'no', data: { code: 'INVALID_CODE' } }] }, (f) => exchangeCode({ baseUrl, code: 'ABCDEFGH', fetchImpl: f })), [401, 'INVALID_CODE', null]);
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/token': [429, {}, { 'Retry-After': '30' }] }, (f) => exchangeCode({ baseUrl, code: 'ABCDEFGH', fetchImpl: f })), [429, 'TOO_MANY_ATTEMPTS', 30]);
+  let asked = 0;
+  assert.deepEqual(await exchangeCode({ baseUrl, code: 'ABC', fetchImpl: async () => { asked++; } }).then(() => null, (e) => [e.code, asked]), ['INVALID_CODE', 0], 'a code that cannot be one is not sent');
+  await assert.rejects(exchangeCode({ baseUrl, code: 'ABCDEFGH', fetchImpl: fakeMachine({ 'POST /api/v1/auth/token': [200, { token: 'has space\r\nX: 1', device: {} }] }).fetchImpl }), /without a usable token/);
+  // a paired device lets another in
+  m = fakeMachine({ 'POST /api/v1/auth/pairing?mode=grant': [200, { code: 'wxyz2345', pair_url: 'http://meticulous.local/#pair=WXYZ2345', expires_in: 600 }] });
+  assert.deepEqual(await grantCode({ baseUrl, token: TOKEN, fetchImpl: m.fetchImpl }), { code: 'WXYZ2345', display: 'WXYZ-2345', pairUrl: 'http://meticulous.local/#pair=WXYZ2345', expiresInSec: 600 });
+  assert.deepEqual(m.calls[0].headers, { Authorization: `Bearer ${TOKEN}` });
+  assert.deepEqual(await refused({ 'POST /api/v1/auth/pairing?mode=grant': unauthorized }, (f) => grantCode({ baseUrl, fetchImpl: f })), [401, 'UNAUTHORIZED', null]);
+  // what the person is told
+  assert.deepEqual([errorCode({ data: { code: 'INVALID_CODE' } }), errorCode({ error: 'UNAUTHORIZED' }), errorCode({ error: 'Not Found' }), errorCode({ data: { code: '<img>' } }), errorCode(null)], ['INVALID_CODE', 'UNAUTHORIZED', '', '', '']);
+  assert.ok(/already showing an access prompt/.test(authMessage({ code: 'REQUEST_PENDING' })) && /Try again in 42 s/.test(authMessage({ code: 'TOO_MANY_ATTEMPTS', retryAfterSec: 42 })) && /mistyped, more than 10 minutes old, or already used/.test(authMessage({ code: 'INVALID_CODE' })));
+  assert.ok(/denied on the machine/.test(authMessage({ code: 'DENIED' })) && /within the minute/.test(authMessage({ code: 'EXPIRED' })) && /nothing to pair/.test(authMessage({ code: 'NOT_SUPPORTED' })));
+  assert.equal(authMessage(new MachineAuthError('HTTP 500', { status: 500 })), 'The machine answered HTTP 500.');
+  assert.equal(authMessage(new TypeError('Failed to fetch')), 'The machine could not be reached: Failed to fetch.');
+});
+
+await test('machine authorization (v0.24): codes and names are tidied, tokens are kept per machine and never shown whole, and Settings says where the app stands', () => {
+  const { cleanPairingCode, describeBrowser, defaultDeviceName, cleanDeviceName, cleanTokenStore, tokenFor, withToken, withoutToken, maskToken, describeAccess, AUTH_DOCS_URL } = mauth;
+  assert.deepEqual(cleanPairingCode(' abcd-efgh '), { code: 'ABCDEFGH', display: 'ABCD-EFGH', valid: true });
+  assert.deepEqual(cleanPairingCode('wxyz 2345'), { code: 'WXYZ2345', display: 'WXYZ-2345', valid: true });
+  assert.deepEqual([cleanPairingCode('ABC').valid, cleanPairingCode('ABCDEFGHJ').valid, cleanPairingCode('').valid, cleanPairingCode(null).valid, cleanPairingCode('<img src=x>').display], [false, false, false, false, 'IMGSRCX']);
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  assert.deepEqual([describeBrowser(mac), describeBrowser('Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0'), describeBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36 Edg/140.0'), describeBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'), describeBrowser('')], ['Chrome on macOS', 'Firefox on Linux', 'Edge on Windows', 'Safari on iOS', 'a browser']);
+  assert.equal(defaultDeviceName(mac), 'portal-met-bridge (Chrome on macOS)');
+  assert.deepEqual([cleanDeviceName('  Kitchen\r\n laptop\t '), cleanDeviceName(''), cleanDeviceName(null, 'x'), cleanDeviceName('n'.repeat(200)).length], ['Kitchen laptop', 'portal-met-bridge', 'x', 60]);
+  // the store: one pairing per machine address
+  const T = 'tok_0123456789abcdef';
+  let st = withToken(null, 'http://192.168.1.20', { token: T, device: { id: 'dev_01', name: 'Kitchen' } }, { now: 1000 });
+  assert.deepEqual(st, { 'http://192.168.1.20': { token: T, deviceId: 'dev_01', deviceName: 'Kitchen', pairedAt: 1000 } });
+  st = withToken(st, 'HTTP://Meticulous.local', { token: `${T}2`, device: { id: 'dev_02', name: 'Other' } }, { now: 2000 });
+  assert.deepEqual([Object.keys(st), tokenFor(st, 'http://meticulous.local').token, tokenFor(st, 'http://10.0.0.9'), tokenFor(null, 'x')], [['http://192.168.1.20', 'http://meticulous.local'], `${T}2`, null, null]);
+  assert.deepEqual(Object.keys(withoutToken(st, 'http://192.168.1.20')), ['http://meticulous.local']);
+  assert.deepEqual(cleanTokenStore({ 'http://a.local': { token: 'has space' }, 'javascript:alert(1)': { token: T }, 'http://b.local': { token: T, deviceName: { evil: 1 }, pairedAt: 'x' }, 'http://c.local': 'x', 'http://d.local': { token: 'short' } }), { 'http://b.local': { token: T, deviceId: '', deviceName: '', pairedAt: 0 } }, 'only well-formed tokens under well-formed addresses are kept');
+  assert.deepEqual([cleanTokenStore('x'), cleanTokenStore([1])], [{}, {}]);
+  assert.deepEqual([maskToken('eyJhbGciOiJIUzI1NiJ9.payload.signature'), maskToken('short'), maskToken('')], ['eyJh…ture', '…', '']);
+  // where this app stands
+  const entry = { token: T, deviceId: 'dev_01', deviceName: 'Kitchen', pairedAt: 1000 };
+  const fmtDate = () => 'Dec 22';
+  const d = (access, e) => describeAccess(access, e, { fmtDate });
+  assert.deepEqual([d(null, null).level, d(null, null).needsPairing, /Not checked yet/.test(d(null, null).text), /paired as “Kitchen” since Dec 22/.test(d(null, entry).text)], ['idle', false, true, true]);
+  assert.ok(/no device authorization/.test(d({ supported: false, admitted: true }, null).text) && !d({ supported: false, admitted: true }, null).needsPairing);
+  const need = d({ supported: true, admitted: false, required: true }, null);
+  assert.deepEqual([need.level, need.needsPairing, need.canGrant, need.text], ['warn', true, false, 'The machine asks for authorization, and this app is not paired with it yet.']);
+  const lost = d({ supported: true, admitted: false, required: true }, entry);
+  assert.ok(lost.needsPairing && /no longer accepts this app's pairing \(paired as “Kitchen” since Dec 22\)/.test(lost.text) && /Pair again\.$/.test(lost.text));
+  const ok = d({ supported: true, admitted: true, required: true, tokenValid: true, device: { name: 'Kitchen' } }, entry);
+  assert.deepEqual([ok.level, ok.needsPairing, ok.canGrant, ok.text], ['ok', false, true, 'The machine asks for authorization, and this app is paired as “Kitchen” since Dec 22.']);
+  const open = d({ supported: true, admitted: true, required: false, tokenValid: false }, null);
+  assert.ok(open.level === 'ok' && !open.canGrant && /does not ask for authorization: any device on the network may use it\. If it is switched on later/.test(open.text));
+  assert.ok(/does not ask for authorization at the moment, and this app is paired/.test(d({ supported: true, admitted: true, required: false, tokenValid: true }, entry).text));
+  assert.ok(/admits this page without a pairing \(it runs on the machine itself\)/.test(d({ supported: true, admitted: true, required: true, tokenValid: false, local: true }, null).text));
+  assert.equal(AUTH_DOCS_URL, 'https://api.meticulousespresso.com/api-docs/#http-api/tag/auth');
+});
+
+await test('machine authorization (v0.24): the client sends the token on every call and in the live stream; the proxy passes only the machine\'s own token on; the page has the pairing window', () => {
+  const client = readFileSync(new URL('../js/meticulous.js', import.meta.url), 'utf8');
+  assert.ok(!/\bfetch\(`\$\{this\.baseUrl\}/.test(client.replace(/async _fetch[\s\S]*?\n  \}/, '')), 'every request goes through _fetch');
+  assert.ok(client.includes('...authHeaders(this.token, this.via)') && client.includes("...(this.token ? { auth: { token: this.token } } : {})") && client.includes("this._emit('unauthorized', { path })"));
+  const serve = readFileSync(new URL('../serve.mjs', import.meta.url), 'utf8');
+  assert.ok(serve.includes("for (const h of ['accept-encoding', 'cookie', 'authorization', 'origin', 'referer']) delete headers[h];"), "the page's own Authorization is still dropped");
+  assert.ok(serve.includes("delete headers['x-machine-authorization'];") && serve.includes("/^Bearer [A-Za-z0-9._~+/=-]{8,4096}$/.test(machineAuth)) headers.authorization = machineAuth;"), 'only a well-formed bearer token becomes the machine\'s Authorization');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const sect = html.slice(html.indexOf('data-section="machine"'), html.indexOf('data-section="heating"'));
+  for (const id of ['machine-auth-status', 'set-machine-device', 'machine-pair', 'machine-grant', 'machine-unpair', 'machine-grant-result']) assert.ok(sect.includes(`id="${id}"`), id);
+  assert.ok(sect.indexOf('<h3>Authorization</h3>') > sect.indexOf('id="machine-via-note"') && sect.indexOf('<h3>Authorization</h3>') < sect.indexOf('<h3>Cleaning &amp; maintenance</h3>'));
+  const dlg = html.slice(html.indexOf('<dialog id="pair-dialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="pair-dialog"')));
+  for (const id of ['pair-sub', 'pair-name', 'pair-ask', 'pair-ask-status', 'pair-code', 'pair-code-go', 'pair-error', 'pair-cancel']) assert.ok(dlg.includes(`id="${id}"`), id);
+  assert.ok(html.includes('id="machine-auth-rail" hidden') && html.includes('id="machine-pair-rail"'));
+  // the tokens are not a setting: they are never written to a settings file or a backup
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const settingsBlock = main.slice(main.indexOf('const SETTINGS = {'), main.indexOf('const settings = {};'));
+  assert.ok(!settingsBlock.includes('machineTokens') && main.includes("store.setSetting('machineTokens', machineTokens)"));
+  const storeSrc = readFileSync(new URL('../js/store.js', import.meta.url), 'utf8');
+  assert.ok(!storeSrc.includes('machineTokens'), 'a backup does not carry them');
+  assert.ok(!/log\.[a-z]+\([^)]*\$\{[^}]*\btoken\b(?!\))[^}]*\}/.test(main.replace(/maskToken\([^)]*\)/g, 'MASKED')), 'a token is only ever logged masked');
+});
+
 console.log(`\n${passed} test group(s) passed in total${process.exitCode ? ', with failures' : ''}.`);

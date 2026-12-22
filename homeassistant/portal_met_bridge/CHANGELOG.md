@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+- Matches portal-met-bridge v0.24.0. **A Meticulous that asks for authorization can be paired**: when the machine's *require authorization* setting is on, *Connect* opens a pairing window — ask at the machine (someone presses *Allow* on its dial) or type a pairing code — and the app keeps the token the machine gives it. A machine with authorization off connects as before.
+- In this app the page reaches the machine through the app's own server: the page hands the token to the server with each request and the server passes it on as the machine's `Authorization`; the server keeps nothing.
+- Development tools updated for three advisories (engine.io, ws); the shipped libraries have none.
+
 ## 0.23.0
 
 - Matches portal-met-bridge v0.23.0. **The cleaning & maintenance schedule is counted by the shots made, not only by the days passed** ([#9](https://github.com/privaterra/portal-met-bridge/issues/9)): a day of use is a number of shots (2 unless changed under Settings → Machine), so the weekly cleaning is due after 14 shots, the chamber cleaning after 60 and the deep cleaning after 180. Shots in the machine's own history count too. The calendar can be kept as a second limit, or as the only one.

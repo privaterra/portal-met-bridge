@@ -28,6 +28,90 @@ let saved = null;
 // takes to reach the loaded profile's temperature (ramping from tempFrom with a small
 // overshoot), and whether a click at "click to start" runs a short brew (extracting).
 const dial = { phase: 'idle', since: 0, loadedProfile: 'Blooming Espresso (demo)', loadedId: 'demo0001', actions: [], heatMs: 800, tempFrom: 25, brewMs: 0, temp: 92 };
+// Device authorization (backend 0.20+, api.meticulousespresso.com/api-docs → Auth). Off unless POST /mock/dial says
+// { requireAuth: true }. authDecision: what "someone at the machine" does with an access prompt ('approve' | 'deny' |
+// 'ignore'), authDelayMs after it appears. { pairCode } is a code as the machine's "Pair a device" screen would show
+// it; { signOutAll: true } forgets every token; { noAuthApi: true } answers like a backend from before the feature;
+// { corsNoAuthHeader: true } answers preflights with an Access-Control-Allow-Headers list that leaves Authorization
+// out, so a browser will not send the token from another page (Chrome 158 still lets "*" cover it; Firefox and
+// Safari do not).
+const auth = { tokens: new Map(), requests: new Map(), codes: new Set(), seq: 0 };
+const bearer = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || '';
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+const newCode = () => Array.from({ length: 8 }, () => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[Math.floor(Math.random() * 32)]).join('');
+const apiError = (res, status, code, description, headers = {}) => {
+  res.statusCode = status;
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+  return json(res, { error: code, description, data: { code } });
+};
+
+function handleAuth(req, res, path, query) {
+  if (dial.noAuthApi) return apiError(res, 404, 'NOT_FOUND', 'no such route');
+  const token = bearer(req);
+  const valid = auth.tokens.has(token);
+  if (path === '/api/v1/auth/validate' && req.method === 'GET') {
+    if (dial.requireAuth && !valid) return apiError(res, 401, 'UNAUTHORIZED', 'This device must be paired first.');
+    return json(res, { required: !!dial.requireAuth, local: false, token_valid: valid, device: valid ? auth.tokens.get(token) : null });
+  }
+  if (path === '/api/v1/auth/request' && req.method === 'POST') {
+    return readBody(req).then((raw) => {
+      let name = '';
+      try { name = String(JSON.parse(raw || '{}').name || '').trim(); } catch { /* handled below */ }
+      if (!name) return apiError(res, 400, 'INVALID_REQUEST', 'name is required');
+      if (dial.authRateLimited) return apiError(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many requests.', { 'Retry-After': '30', 'Access-Control-Expose-Headers': 'Retry-After' });
+      const now = Date.now();
+      if ([...auth.requests.values()].some((r) => !r.done && now < r.expiresAt)) return apiError(res, 409, 'REQUEST_PENDING', 'Another access request is pending.');
+      const id = `req_${++auth.seq}`;
+      const expires = Number(dial.authExpiresSec) || 60;
+      auth.requests.set(id, { name, decision: dial.authDecision || 'approve', decideAt: now + (Number.isFinite(dial.authDelayMs) ? dial.authDelayMs : 1200), expiresAt: now + expires * 1000, done: false, code: null });
+      dial.lastAuthRequest = { id, name };
+      res.statusCode = 202;
+      return json(res, { id, expires_in: expires });
+    });
+  }
+  const poll = path.match(/^\/api\/v1\/auth\/request\/([^/]+)$/);
+  if (poll && req.method === 'GET') {
+    const r = auth.requests.get(decodeURIComponent(poll[1]));
+    if (!r) return apiError(res, 404, 'NOT_FOUND', 'unknown request');
+    const now = Date.now();
+    if (r.decision === 'approve' && now >= r.decideAt) {
+      if (!r.code) { r.code = newCode(); auth.codes.add(r.code); }
+      r.done = true;
+      return json(res, { status: 'approved', code: `${r.code.slice(0, 4)}-${r.code.slice(4)}`, expires_in: 600 });
+    }
+    if (r.decision === 'deny' && now >= r.decideAt) { r.done = true; return json(res, { status: 'denied' }); }
+    if (now >= r.expiresAt) { r.done = true; return json(res, { status: 'expired' }); }
+    return json(res, { status: 'pending' });
+  }
+  if (path === '/api/v1/auth/token' && req.method === 'POST') {
+    return readBody(req).then((raw) => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { /* handled below */ }
+      if (!body.code) return apiError(res, 400, 'INVALID_REQUEST', 'code is required');
+      const code = normCode(body.code);
+      if (!auth.codes.has(code)) return apiError(res, 401, 'INVALID_CODE', 'Unknown, expired or used pairing code.');
+      auth.codes.delete(code); // one time
+      const token = `mock.${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}.sig`;
+      const device = { id: `dev_${String(auth.tokens.size + 1).padStart(2, '0')}`, name: String(body.name || 'unnamed device').slice(0, 60) };
+      auth.tokens.set(token, device);
+      dial.authTokenCount = auth.tokens.size;
+      dial.lastPairedDevice = device;
+      return json(res, { token, device });
+    });
+  }
+  if (path === '/api/v1/auth/pairing' && req.method === 'POST') {
+    const mode = new URLSearchParams(query).get('mode');
+    if (mode === 'new') return apiError(res, 403, 'LOCAL_ONLY', 'Only the machine itself may do this.');
+    if (mode !== 'grant') return apiError(res, 400, 'INVALID_MODE', 'mode must be new or grant');
+    if (!valid) return apiError(res, 401, 'UNAUTHORIZED', 'A paired device is required.');
+    const code = newCode();
+    auth.codes.add(code);
+    return json(res, { code: `${code.slice(0, 4)}-${code.slice(4)}`, pair_url: `http://meticulous.local/#pair=${code}`, expires_in: 600 });
+  }
+  if (path === '/api/v1/auth/sign_out_all') return apiError(res, 403, 'LOCAL_ONLY', 'Only the machine itself may do this.');
+  return apiError(res, 404, 'NOT_FOUND', 'no such route');
+}
+
 const PROFILE_TEMP = { '80c5ea87': 92, '1a830a13': 93, demo0001: 93, dup00002: 93 };
 const AI_KEY = process.env.MOCK_AI_KEY || 'sk-test-123';
 const AI_REPORT = (n, noPortal) => `## Verdict
@@ -92,9 +176,18 @@ function readBody(req) {
 
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', '*');
+  // a browser sends Authorization from another page only when the machine allows that header: this one names what was asked for
+  res.setHeader('Access-Control-Allow-Headers', dial.corsNoAuthHeader ? 'Content-Type' : req.headers['access-control-request-headers'] || 'Authorization, Content-Type');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '0'); // no preflight cache: a test that changes the answer sees the change at once
   if (req.method === 'OPTIONS') return res.end();
+  {
+    const [path, query = ''] = req.url.split('?');
+    if (path.startsWith('/api/v1/auth/')) return handleAuth(req, res, path, query);
+    // with authorization required, every /api/v1 route but the device info and the profile images wants a paired device's token
+    if (path.startsWith('/api/v1/')) dial.lastApiAuthorized = auth.tokens.has(bearer(req));
+    if (dial.requireAuth && path.startsWith('/api/v1/') && path !== '/api/v1/machine' && !path.startsWith('/api/v1/profile/image/') && !auth.tokens.has(bearer(req))) return apiError(res, 401, 'UNAUTHORIZED', 'This device must be paired first.');
+  }
   if (req.url === '/api/v1/history/stats') return json(res, dial.hostile
     ? { totalSavedShots: '<img src=x onerror="window.__xss=(window.__xss||0)+1">', byProfile: [{ name: 'Evil <img src=x onerror="window.__xss=(window.__xss||0)+1">', count: '34<img src=x onerror="window.__xss=(window.__xss||0)+1">', profileVersions: '<b>3</b>' }, { name: 'Blooming Espresso', count: 14, profileVersions: 1 }], mileage: '<i onclick="1">109</i>' }
     : { totalSavedShots: 63, byProfile: [{ name: 'Blooming Espresso', count: 34, profileVersions: 3 }, { name: 'Blooming Espresso - Revolver', count: 14, profileVersions: 1 }], mileage: 109 });
@@ -161,6 +254,13 @@ const server = http.createServer((req, res) => {
         if ('mcpDown' in o) dial.mcpDown = !!o.mcpDown; // Meticulous Community answers 503
         if (o.mcpReset) dial.mcpCalls = [];
         if (Array.isArray(o.extraHistory)) dial.extraHistory = o.extraHistory.filter((t) => Number.isFinite(Number(t))).map((t, i) => ({ id: `extra-${i}`, time: Number(t), name: 'Blooming Espresso' })); // shots pulled while the app was closed: epoch seconds
+        for (const k of ['requireAuth', 'noAuthApi', 'corsNoAuthHeader', 'authRateLimited']) if (k in o) dial[k] = !!o[k];
+        if (typeof o.authDecision === 'string') dial.authDecision = o.authDecision;
+        if (Number.isFinite(Number(o.authDelayMs))) dial.authDelayMs = Number(o.authDelayMs);
+        if (Number.isFinite(Number(o.authExpiresSec))) dial.authExpiresSec = Number(o.authExpiresSec);
+        if (typeof o.pairCode === 'string') auth.codes.add(normCode(o.pairCode)); // as shown on the machine's "Pair a device" screen
+        if (o.signOutAll) { auth.tokens.clear(); auth.codes.clear(); auth.requests.clear(); dial.authTokenCount = 0; }
+        if (o.dropSockets) io.disconnectSockets(true);
         if ('hostile' in o) dial.hostile = !!o.hostile; // answer the Wi-Fi and statistics requests with markup in every string (and a string where a number belongs)
         json(res, dial);
       } catch (e) { res.statusCode = 400; json(res, { error: e.message }); }
@@ -245,6 +345,12 @@ function json(res, obj) {
   res.end(JSON.stringify(obj));
 }
 const io = new Server(server, { cors: { origin: '*' } });
+// the live stream: with authorization required, the handshake must carry a paired device's token (io(url, { auth: { token } }))
+io.use((socket, next) => {
+  dial.lastSocketToken = !!socket.handshake.auth?.token;
+  if (!dial.requireAuth || auth.tokens.has(socket.handshake.auth?.token)) return next();
+  return next(Object.assign(new Error('unauthorized'), { data: { code: 'UNAUTHORIZED' } }));
+});
 server.listen(PORT, '127.0.0.1', () => console.log('mock meticulous on', PORT));
 
 const t0 = Date.now();

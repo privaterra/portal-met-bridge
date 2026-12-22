@@ -329,6 +329,14 @@ try {
   await narrow.locator('#set-ref-panel').screenshot({ path: join(docs, 'screenshot-refractometer.png') });
   await narrow.evaluate(() => { document.querySelector('#savebar').style.visibility = ''; });
   console.log('  wrote docs/screenshot-refractometer.png');
+  // the pairing window for a machine that asks for authorization (v0.24)
+  await narrow.evaluate(() => window.__pb.openPairDialog());
+  await narrow.waitForSelector('#pair-dialog[open]');
+  await narrow.fill('#pair-code', 'ABCD-EFGH');
+  await narrow.waitForTimeout(200);
+  const pairBox = await narrow.evaluate(() => { const r = document.querySelector('#pair-dialog').getBoundingClientRect(); return { x: Math.max(0, r.x - 12), y: Math.max(0, r.y - 12), width: r.width + 24, height: r.height + 24 }; });
+  await shot(narrow, 'pairing', { clip: pairBox });
+  await narrow.click('#pair-cancel');
   await narrow.locator('#set-ai-panel').screenshot({ path: join(docs, 'screenshot-settings-ai.png') });
   console.log('  wrote docs/screenshot-settings-ai.png');
   await narrow.locator('#about-version').locator('xpath=ancestor::section[1]').screenshot({ path: join(docs, 'screenshot-about.png') });

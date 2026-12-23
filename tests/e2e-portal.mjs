@@ -445,7 +445,8 @@ try {
   await page.waitForTimeout(800);
   folderFiles = await page.evaluate(() => Object.keys(window.__fakeFolderFiles || {}));
   check('log file written to the folder (dated .log) and the download copy', folderFiles.some((f) => /logs\/\d{4}-\d{2}-\d{2}\.log$/.test(f)) && folderFiles.some((f) => /logs\/portal-met-bridge-log-.*\.txt$/.test(f)), folderFiles.filter((f) => f.includes('logs')).join(', '));
-  const logText = await page.evaluate(() => { const k = Object.keys(window.__fakeFolderFiles).find((f) => /\.log$/.test(f)); return window.__fakeFolderFiles[k]; });
+  // the log is one file per day (UTC): a run that crosses midnight has two, and they are read in order
+  const logText = await page.evaluate(() => Object.keys(window.__fakeFolderFiles).filter((f) => /\.log$/.test(f)).sort().map((k) => window.__fakeFolderFiles[k]).join(''));
 
   // ---- the server's data folder as the destination (v0.14): files land on the disk of the machine that serves the app
   await page.selectOption('#set-file-destination', 'server');

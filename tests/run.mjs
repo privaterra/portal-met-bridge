@@ -2131,4 +2131,15 @@ await test('machine authorization (v0.24): the client sends the token on every c
   assert.ok(!/log\.[a-z]+\([^)]*\$\{[^}]*\btoken\b(?!\))[^}]*\}/.test(main.replace(/maskToken\([^)]*\)/g, 'MASKED')), 'a token is only ever logged masked');
 });
 
+await test('machine JSON: bare NaN / Infinity become null wherever they stand, and text that contains the words is left alone', async () => {
+  const { parseLooseJson } = await import('../js/meticulous.js');
+  assert.deepEqual(parseLooseJson('{"a": NaN, "b":-Infinity, "c": Infinity, "d": 1}'), { a: null, b: null, c: null, d: 1 });
+  assert.deepEqual(parseLooseJson('{"history":[{"id":"x","points":[NaN, 1.5,-Infinity]}]}'), { history: [{ id: 'x', points: [null, 1.5, null] }] });
+  // the repair runs because of the last value; the names before it must survive it
+  assert.deepEqual(parseLooseJson('{"name":"x: NaN y","q":"say \\"[NaN\\", Infinity","v": NaN}'), { name: 'x: NaN y', q: 'say "[NaN", Infinity', v: null });
+  assert.equal(parseLooseJson(''), null);
+  assert.equal(parseLooseJson('null'), null);
+  assert.throws(() => parseLooseJson('{"a": nope}'));
+});
+
 console.log(`\n${passed} test group(s) passed in total${process.exitCode ? ', with failures' : ''}.`);

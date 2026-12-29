@@ -47,10 +47,18 @@ export function normalizeBaseUrl(input) {
   return u.origin; // no port → 80, which is what the machine serves
 }
 
-/** The machine writes bare NaN / Infinity into shot JSON; JSON.parse refuses them. */
+/**
+ * The machine writes bare NaN / Infinity into shot JSON, as values and inside
+ * lists; JSON.parse refuses them, so they become null. Strings are matched
+ * first and kept as they are: a profile may well be called "x: NaN".
+ */
 export function parseLooseJson(text) {
   if (!text || text === 'null') return null;
-  return JSON.parse(text.replace(/:\s*(-?Infinity|NaN)\b/g, ': null'));
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\bInfinity\b|\bNaN\b/g, (m) => (m[0] === '"' ? m : 'null')));
+  }
 }
 
 /**

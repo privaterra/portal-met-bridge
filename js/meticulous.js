@@ -35,7 +35,7 @@
 // A call the machine refuses with 401 raises an 'unauthorized' event here.
 
 import { io } from '../vendor/socket.io.esm.min.js';
-import { authHeaders } from './machine-auth.js?v=0.24.0';
+import { authHeaders } from './machine-auth.js?v=0.24.1';
 
 export const DEFAULT_HOST = '127.0.0.1';
 

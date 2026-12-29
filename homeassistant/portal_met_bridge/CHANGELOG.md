@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.1
+
+- Matches portal-met-bridge v0.24.1. **A shot with an invalid number in a list no longer makes the machine's whole answer unreadable**: a bare `NaN` or `Infinity` is now read as "no value" wherever it stands, and names that contain those words are left alone.
+- fflate (zip and `.docx` exports) updated to 0.8.4, and the development tools refreshed. No open advisories for the shipped libraries.
+
 ## 0.24.0
 
 - Matches portal-met-bridge v0.24.0. **A Meticulous that asks for authorization can be paired**: when the machine's *require authorization* setting is on, *Connect* opens a pairing window — ask at the machine (someone presses *Allow* on its dial) or type a pairing code — and the app keeps the token the machine gives it. A machine with authorization off connects as before.

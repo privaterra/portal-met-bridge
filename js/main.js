@@ -1,26 +1,26 @@
 // main.js — wires the devices, the recorder, storage, charts and export together.
 
-import { PortalBle, bluetoothSupported, environmentCheck, STEPS } from './portal-ble.js?v=0.24.0';
-import { validateAccess, requestAccess, waitForApproval, exchangeCode, grantCode, authMessage, describeAccess, cleanTokenStore, tokenFor, withToken, withoutToken, maskToken, cleanPairingCode, cleanDeviceName, defaultDeviceName, MachineAuthError } from './machine-auth.js?v=0.24.0';
-import { MeticulousClient, machineSamplesFromSavedShot, normalizeBaseUrl, machineBaseUrl, extractionEndSec, DEFAULT_HOST } from './meticulous.js?v=0.24.0';
-import { MachinePanel, WINDOW_SEC, VIEW_SPANS } from './machine-panel.js?v=0.24.0';
-import { ShotRecorder, finalizeCheckpoint } from './recorder.js?v=0.24.0';
-import { Store, coffeeKey, deleteAllDatabases, LIST_KINDS } from './store.js?v=0.24.0';
-import { TimeChart, MassChart, CalibrationChart, CompareChart, COMPARE_COLORS } from './charts.js?v=0.24.0';
-import { analyzeShot, fitCalibration, fitForCoffee, estimateForShot, extractionYield, predictTds, beverageOf, beverageOverridden, beverageSource, beverageDefaultOf, profileTargetOf, profileFinalWeight, setBeveragePreference, grindMicrons, measuredEy, DEFAULTS } from './analysis.js?v=0.24.0';
-import { buildShotDigest, buildReviewMessages, compactProfile, renderMarkdown, reviewTitle, approxTokens, reviewProfileOf, ratingOf, ratingMaxOf, REVIEW_SECTIONS, PREP_STEPS } from './review.js?v=0.24.0';
-import { PROVIDERS, streamCompletion, listModels, testKey, maskKey, maxTokensFor, endpointRisk, isConnectorRejection } from './ai.js?v=0.24.0';
-import { COMMUNITY, subjectKey, communityMode, communityHow, communitySubjects, gatherCommunity, communityInstructions, communityMention, communityBlock, communityConnector, mcpCall } from './community.js?v=0.24.0';
-import { MAINTENANCE_SOURCE, MAINTENANCE_TASKS, MAINTENANCE_ROUTINE, MAINTENANCE_WARNINGS, MAINTENANCE_GREASE, cleanMaintenanceLog, recordMaintenance, undoMaintenance, mergeMaintenanceLogs, maintenanceStatus, maintenanceReminder, maintenanceShort, scheduleText, cleanShotTimes, intervalDays, daysText, MAINTENANCE_BASES, PACE_WINDOW_DAYS, PistonMonitor, cleanPistonResult } from './maintenance.js?v=0.24.0';
-import { CALIBRATION_WINDOW_MIN, ZERO_WITH, READING_SPREAD_WARN, refractometerOf, refractometerGuide, netWater, netTds, calibrationCandidate, averageReadings, buildReading, editReading, calibrationImpact, impactText, readingRows, coffeeCalibrations } from './refractometer.js?v=0.24.0';
-import { buildEnvelope, encodeHandoff, encodeForQr } from './beanconqueror.js?v=0.24.0';
-import { makeDemoShot } from './demo.js?v=0.24.0';
-import { chartToJpeg, legendOf, shotReportPdf, shotSamplesCsv, summaryRow, SUMMARY_COLUMNS, rowsToCsv, buildZip, download, stamp, slug, loadJsPdf, heatingJpeg, heatingPdf } from './export.js?v=0.24.0';
-import { THERMAL_SERIES, TEMP_KEYS, POWER_KEYS, SUMMARY_FIELDS, THERMAL_AI_SYSTEM, brewSpans, matchShot, buildRecord, seriesOf, compareRange, analyzeRecords, thermalCsvRows, thermalSummaryRows, thermalDigest, fmtSummary, fmtSpan, makeDemoThermalRows } from './thermal.js?v=0.24.0';
-import { REVIEW_FORMATS, reviewFile, reviewMarkdownFile } from './review-export.js?v=0.24.0';
-import { log, formatLine } from './log.js?v=0.24.0';
-import { files, Files, FILE_KINDS, DEFAULT_ROOT, cleanDirName } from './files.js?v=0.24.0';
-import { HeatMonitor, HEAT_RULES, HEAT_SENSORS, sensorTemp } from './heat.js?v=0.24.0';
+import { PortalBle, bluetoothSupported, environmentCheck, STEPS } from './portal-ble.js?v=0.24.1';
+import { validateAccess, requestAccess, waitForApproval, exchangeCode, grantCode, authMessage, describeAccess, cleanTokenStore, tokenFor, withToken, withoutToken, maskToken, cleanPairingCode, cleanDeviceName, defaultDeviceName, MachineAuthError } from './machine-auth.js?v=0.24.1';
+import { MeticulousClient, machineSamplesFromSavedShot, normalizeBaseUrl, machineBaseUrl, extractionEndSec, DEFAULT_HOST } from './meticulous.js?v=0.24.1';
+import { MachinePanel, WINDOW_SEC, VIEW_SPANS } from './machine-panel.js?v=0.24.1';
+import { ShotRecorder, finalizeCheckpoint } from './recorder.js?v=0.24.1';
+import { Store, coffeeKey, deleteAllDatabases, LIST_KINDS } from './store.js?v=0.24.1';
+import { TimeChart, MassChart, CalibrationChart, CompareChart, COMPARE_COLORS } from './charts.js?v=0.24.1';
+import { analyzeShot, fitCalibration, fitForCoffee, estimateForShot, extractionYield, predictTds, beverageOf, beverageOverridden, beverageSource, beverageDefaultOf, profileTargetOf, profileFinalWeight, setBeveragePreference, grindMicrons, measuredEy, DEFAULTS } from './analysis.js?v=0.24.1';
+import { buildShotDigest, buildReviewMessages, compactProfile, renderMarkdown, reviewTitle, approxTokens, reviewProfileOf, ratingOf, ratingMaxOf, REVIEW_SECTIONS, PREP_STEPS } from './review.js?v=0.24.1';
+import { PROVIDERS, streamCompletion, listModels, testKey, maskKey, maxTokensFor, endpointRisk, isConnectorRejection } from './ai.js?v=0.24.1';
+import { COMMUNITY, subjectKey, communityMode, communityHow, communitySubjects, gatherCommunity, communityInstructions, communityMention, communityBlock, communityConnector, mcpCall } from './community.js?v=0.24.1';
+import { MAINTENANCE_SOURCE, MAINTENANCE_TASKS, MAINTENANCE_ROUTINE, MAINTENANCE_WARNINGS, MAINTENANCE_GREASE, cleanMaintenanceLog, recordMaintenance, undoMaintenance, mergeMaintenanceLogs, maintenanceStatus, maintenanceReminder, maintenanceShort, scheduleText, cleanShotTimes, intervalDays, daysText, MAINTENANCE_BASES, PACE_WINDOW_DAYS, PistonMonitor, cleanPistonResult } from './maintenance.js?v=0.24.1';
+import { CALIBRATION_WINDOW_MIN, ZERO_WITH, READING_SPREAD_WARN, refractometerOf, refractometerGuide, netWater, netTds, calibrationCandidate, averageReadings, buildReading, editReading, calibrationImpact, impactText, readingRows, coffeeCalibrations } from './refractometer.js?v=0.24.1';
+import { buildEnvelope, encodeHandoff, encodeForQr } from './beanconqueror.js?v=0.24.1';
+import { makeDemoShot } from './demo.js?v=0.24.1';
+import { chartToJpeg, legendOf, shotReportPdf, shotSamplesCsv, summaryRow, SUMMARY_COLUMNS, rowsToCsv, buildZip, download, stamp, slug, loadJsPdf, heatingJpeg, heatingPdf } from './export.js?v=0.24.1';
+import { THERMAL_SERIES, TEMP_KEYS, POWER_KEYS, SUMMARY_FIELDS, THERMAL_AI_SYSTEM, brewSpans, matchShot, buildRecord, seriesOf, compareRange, analyzeRecords, thermalCsvRows, thermalSummaryRows, thermalDigest, fmtSummary, fmtSpan, makeDemoThermalRows } from './thermal.js?v=0.24.1';
+import { REVIEW_FORMATS, reviewFile, reviewMarkdownFile } from './review-export.js?v=0.24.1';
+import { log, formatLine } from './log.js?v=0.24.1';
+import { files, Files, FILE_KINDS, DEFAULT_ROOT, cleanDirName } from './files.js?v=0.24.1';
+import { HeatMonitor, HEAT_RULES, HEAT_SENSORS, sensorTemp } from './heat.js?v=0.24.1';
 import qrcode from '../vendor/qrcode.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -557,8 +557,8 @@ async function init() {
   await probeAppServer().catch(() => {});
   renderMachineVia();
   renderLogStatus();
-  $('about-version').textContent = 'v0.24.0';
-  log.info('app', `portal-met-bridge v0.24.0 started · ${navigator.userAgent}`);
+  $('about-version').textContent = 'v0.24.1';
+  log.info('app', `portal-met-bridge v0.24.1 started · ${navigator.userAgent}`);
 
   const env = await environmentCheck();
   renderPortalSteps({ secure: env.secure, api: env.api, adapter: env.adapter });
